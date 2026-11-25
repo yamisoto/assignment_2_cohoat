@@ -14,7 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3,<9"]
-ingestion = ["docling>=2.60,<3"]
+ingestion = ["docling==2.153.0"]
 retrieval = ["qdrant-client[fastembed]>=1.15,<2"]
 
 [project.scripts]
@@ -27,3 +27,8 @@ packages = ["src/counselbot"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+filterwarnings = [
+  "ignore:`force_full_page_ocr` is deprecated:DeprecationWarning",
+  "ignore:This field is deprecated:DeprecationWarning",
+  "ignore:deprecated:DeprecationWarning:docling.models.stages.ocr.rapid_ocr_model",
+]
