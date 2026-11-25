@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "counselbot"
+version = "0.1.0"
+description = "Local, access-controlled legal retrieval foundation"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "pydantic>=2.10,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3,<9"]
+ingestion = ["docling>=2.60,<3"]
+retrieval = ["qdrant-client[fastembed]>=1.15,<2"]
+
+[project.scripts]
+counselbot-ingest = "counselbot.ingestion:main"
+counselbot-index = "counselbot.retrieval:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/counselbot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
