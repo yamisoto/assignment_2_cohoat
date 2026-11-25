@@ -9,13 +9,13 @@ description = "Local, access-controlled legal retrieval foundation"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-  "pydantic>=2.10,<3",
+  "pydantic==2.14.4",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3,<9"]
+dev = ["pytest==8.4.2"]
 ingestion = ["docling==2.153.0"]
-retrieval = ["qdrant-client[fastembed]>=1.15,<2"]
+retrieval = ["qdrant-client[fastembed]==1.20.0"]
 
 [project.scripts]
 counselbot-ingest = "counselbot.ingestion:main"
