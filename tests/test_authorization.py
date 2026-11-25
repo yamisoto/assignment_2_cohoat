@@ -82,3 +82,32 @@ def test_matter_assignment_never_overrides_role_or_collection():
 def test_unknown_or_missing_chunk_metadata_fails_closed(metadata):
     context = AccessContext(username="adv.rao", role="corporate_counsel", matters=frozenset({"MTR-017"}))
     assert not is_authorized(context, metadata)
+
+
+def test_serialized_access_role_array_is_canonicalized_and_authorized():
+    context = AccessContext(username="adv.rao", role="corporate_counsel", matters=frozenset({"MTR-017"}))
+    metadata = ChunkAccessMetadata.model_validate(
+        {
+            "collection": "contracts",
+            "access_roles": ["corporate_counsel", "general_counsel"],
+            "matter_id": "MTR-017",
+        }
+    )
+
+    assert metadata.access_roles == frozenset({"corporate_counsel", "general_counsel"})
+    assert is_authorized(context, metadata)
+
+
+@pytest.mark.parametrize(
+    "access_roles",
+    ["corporate_counsel", ("corporate_counsel",), {"corporate_counsel": True}, 7],
+)
+def test_malformed_access_role_container_fails_closed(access_roles):
+    context = AccessContext(username="adv.rao", role="corporate_counsel", matters=frozenset())
+    metadata = {
+        "collection": "contracts",
+        "access_roles": access_roles,
+        "matter_id": "NONE",
+    }
+
+    assert not is_authorized(context, metadata)

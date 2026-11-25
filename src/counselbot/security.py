@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 Role = Literal[
     "corporate_counsel",
@@ -45,6 +45,13 @@ class ChunkAccessMetadata(BaseModel):
     collection: Collection
     access_roles: frozenset[Role] = Field(min_length=1)
     matter_id: Matter
+
+    @field_validator("access_roles", mode="before")
+    @classmethod
+    def normalize_access_roles(cls, value: object) -> frozenset[object]:
+        if not isinstance(value, (list, set, frozenset)):
+            raise ValueError("access_roles must be a serialized array or trusted set")
+        return frozenset(value)
 
 
 def is_authorized(
