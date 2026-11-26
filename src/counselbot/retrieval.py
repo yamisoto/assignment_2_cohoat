@@ -314,15 +314,15 @@ def _resolve_current_generation(index_path: Path) -> Path:
 
 
 def _cleanup_generations(generations: Path, current_name: str) -> None:
+    """Remove abandoned staging only; retain completed generations for in-flight readers."""
+
     for candidate in generations.iterdir():
         if candidate.name == current_name:
             continue
         info = _lstat(candidate)
         if info is None or stat.S_ISLNK(info.st_mode):
             continue
-        if stat.S_ISDIR(info.st_mode) and (
-            GENERATION_PATTERN.fullmatch(candidate.name) or candidate.name.startswith(".staging-")
-        ):
+        if stat.S_ISDIR(info.st_mode) and candidate.name.startswith(".staging-"):
             shutil.rmtree(candidate)
 
 

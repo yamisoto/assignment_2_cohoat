@@ -37,5 +37,10 @@ Phase 2 and Phase 3 cycles are appended below as implemented.
 - **RED — generation promotion:** the retrieval suite initially failed collection because `_resolve_current_generation` did not exist. Subsequent focused failures drove exact pointer content and required-child symlink rejection. **GREEN:** `30 passed` with fault injection for upsert/build failure, verification failure, pointer-write failure, pointer-replace failure, cleanup failure, symlink roots/children, regular-file roots, and malicious pointer traversal.
 - **GREEN — full suite:** `.venv/bin/pytest tests -q` passed `77 passed in 326.53s`.
 - **GREEN — environment:** `.venv/bin/python -m pip check` returned `No broken requirements found.`
-- **LIVE — migration:** the legacy collection was verified at 141 points before a new generation-layout index was built independently. The selected generation `generation-d97420cf24a54aecbfcd46367944522e` was then verified at exactly 141 points with modes `0700` for directories and `0600` for `CURRENT`/`.lock`, and no staging leftovers.
+- **LIVE — migration:** the generation-layout index was rebuilt after the reader-retention fix. Both the previously selected generation and the new `generation-6e76aa12bbc24777a849d59393dd935b` were verified at exactly 141 points; `CURRENT` selects the new generation and no staging directory remains.
 - **LIVE — trusted internal retrieval:** an internal test harness constructed immutable contexts. `adv.rao` received five results with two leading `MTR-017` Falcon hits; `adv.nair` received five results with no Falcon or `MTR-017` hit.
+
+### Final reader/rebuild race regression
+
+- **RED:** `pytest tests/test_retrieval.py::test_successful_rebuild_retains_previous_generation_for_inflight_reader -q` failed because successful cleanup deleted the generation previously resolved by a reader.
+- **GREEN:** completed generations are now retained and only abandoned `.staging-*` directories are cleaned automatically; the old generation remains readable after `CURRENT` moves to the new generation.

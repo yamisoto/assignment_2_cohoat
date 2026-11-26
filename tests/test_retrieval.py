@@ -339,6 +339,25 @@ def test_successful_build_swaps_current_to_exact_complete_generation(tmp_path, m
     assert ((index / ".lock").stat().st_mode & 0o777) == 0o600
 
 
+def test_successful_rebuild_retains_previous_generation_for_inflight_reader(tmp_path, monkeypatch):
+    index = tmp_path / "index"
+    chunks = tmp_path / "chunks.jsonl"
+    old_name = _seed_generation(index)
+    old_generation = index / "generations" / old_name
+    _write_chunk_rows(chunks, 2)
+    monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
+
+    build_index(chunks, index)
+
+    assert _current_name(index) != old_name
+    assert old_generation.is_dir()
+    reader = QdrantClient(path=str(old_generation))
+    try:
+        assert reader.count("counselbot_legal", exact=True).count == 1
+    finally:
+        reader.close()
+
+
 def test_cleanup_failure_does_not_fail_successful_pointer_swap(tmp_path, monkeypatch):
     index = tmp_path / "index"
     chunks = tmp_path / "chunks.jsonl"
