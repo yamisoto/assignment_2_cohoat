@@ -5,22 +5,25 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import math
 import os
 import re
 import shutil
 import stat
 import uuid
 from contextlib import contextmanager
+from numbers import Real
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, FiniteFloat, ValidationError
 from qdrant_client import QdrantClient, models
 
 from .ingestion import ChunkRecord
 from .security import (
     AccessContext,
     ChunkAccessMetadata,
+    Collection,
     ROLE_COLLECTIONS,
     is_authorized,
 )
@@ -30,6 +33,7 @@ DENSE_VECTOR = "dense"
 SPARSE_VECTOR = "bm25"
 DENSE_MODEL = "BAAI/bge-small-en-v1.5"
 SPARSE_MODEL = "Qdrant/bm25"
+RERANK_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
 ALL_MATTERS = ["NONE", "MTR-017", "MTR-023", "MTR-031", "MTR-044"]
 GENERATION_PATTERN = re.compile(r"generation-[0-9a-f]{32}")
 
@@ -39,6 +43,33 @@ class SearchResult(BaseModel):
     id: int | str
     score: float
     payload: dict[str, Any]
+
+
+class RetrievalCandidate(BaseModel):
+    """Canonical authorized RRF candidate retained only inside retrieval."""
+
+    model_config = ConfigDict(
+        frozen=True,
+        arbitrary_types_allowed=True,
+        strict=True,
+        extra="forbid",
+    )
+    id: int | str
+    rrf_score: FiniteFloat
+    chunk: ChunkRecord
+
+
+class RerankedChunk(BaseModel):
+    """Minimal public evidence record with both retrieval scores."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+    chunk_id: str
+    text: str
+    source_document: str
+    section_title: str
+    collection: Collection
+    rrf_score: FiniteFloat
+    rerank_score: FiniteFloat
 
 
 def build_access_filter(context: AccessContext) -> models.Filter:
@@ -64,22 +95,47 @@ def build_access_filter(context: AccessContext) -> models.Filter:
 
 
 class HybridRetriever:
-    def __init__(self, client: Any, collection_name: str, dense_model: Any, sparse_model: Any):
+    def __init__(
+        self,
+        client: Any,
+        collection_name: str,
+        dense_model: Any,
+        sparse_model: Any,
+        reranker: Any | None = None,
+    ):
         self.client = client
         self.collection_name = collection_name
         self.dense_model = dense_model
         self.sparse_model = sparse_model
+        self.reranker = reranker
 
     def search(
         self,
         query: str,
         context: AccessContext,
         *,
-        limit: int = 5,
-        prefetch_limit: int = 10,
-    ) -> tuple[SearchResult, ...]:
-        if limit <= 0 or prefetch_limit <= 0:
-            raise ValueError("limit and prefetch_limit must be positive")
+        candidate_limit: int = 10,
+        top_n: int = 3,
+        limit: int | None = None,
+        prefetch_limit: int | None = None,
+    ) -> tuple[SearchResult, ...] | tuple[RerankedChunk, ...]:
+        if limit is not None:
+            top_n = limit
+        if prefetch_limit is not None:
+            candidate_limit = prefetch_limit
+        if (
+            not isinstance(candidate_limit, int)
+            or isinstance(candidate_limit, bool)
+            or candidate_limit <= 0
+            or not isinstance(top_n, int)
+            or isinstance(top_n, bool)
+            or top_n <= 0
+        ):
+            raise ValueError("candidate_limit and top_n must be positive integers")
+        if top_n > candidate_limit:
+            raise ValueError("top_n cannot exceed candidate_limit")
+        limit = candidate_limit if self.reranker is not None else top_n
+        prefetch_limit = candidate_limit
         dense = list(self.dense_model.query_embed(query))[0]
         sparse = list(self.sparse_model.query_embed(query))[0]
         access_filter = build_access_filter(context)
@@ -106,6 +162,7 @@ class HybridRetriever:
             with_payload=True,
         )
         results: list[SearchResult] = []
+        candidates: list[RetrievalCandidate] = []
         for point in response.points:
             try:
                 payload = _canonical_chunk_payload(point.payload)
@@ -120,14 +177,86 @@ class HybridRetriever:
                 },
             ):
                 continue
-            results.append(SearchResult(id=point.id, score=point.score, payload=payload))
-        return tuple(results)
+            if self.reranker is None:
+                results.append(SearchResult(id=point.id, score=point.score, payload=payload))
+            else:
+                try:
+                    candidate = RetrievalCandidate(
+                        id=point.id,
+                        rrf_score=point.score,
+                        chunk=ChunkRecord.model_validate(payload),
+                    )
+                except (ValidationError, TypeError, ValueError):
+                    continue
+                candidates.append(candidate)
+        if self.reranker is None:
+            return tuple(results)
+        unique: dict[str, RetrievalCandidate] = {}
+        conflicts: set[str] = set()
+        for candidate in candidates:
+            chunk_id = candidate.chunk.chunk_id
+            if chunk_id in conflicts:
+                continue
+            previous = unique.get(chunk_id)
+            if previous is None:
+                unique[chunk_id] = candidate
+                continue
+            if previous.chunk != candidate.chunk:
+                unique.pop(chunk_id, None)
+                conflicts.add(chunk_id)
+                continue
+            preference = (candidate.rrf_score, str(candidate.id))
+            previous_preference = (previous.rrf_score, str(previous.id))
+            if preference > previous_preference:
+                unique[chunk_id] = candidate
+        candidates = sorted(
+            unique.values(),
+            key=lambda item: (-item.rrf_score, item.chunk.chunk_id, str(item.id)),
+        )
+        if not candidates:
+            return ()
+        try:
+            raw_scores = list(
+                self.reranker.rerank(query, [item.chunk.text for item in candidates])
+            )
+        except Exception as exc:
+            raise RuntimeError("invalid reranker output") from exc
+        if len(raw_scores) != len(candidates) or any(
+            isinstance(score, bool)
+            or not isinstance(score, Real)
+            or not math.isfinite(float(score))
+            for score in raw_scores
+        ):
+            raise RuntimeError("invalid reranker output")
+        scores = [float(score) for score in raw_scores]
+        ranked = sorted(
+            zip(candidates, scores, strict=True),
+            key=lambda item: (-item[1], -item[0].rrf_score, item[0].chunk.chunk_id),
+        )
+        return tuple(
+            RerankedChunk(
+                chunk_id=candidate.chunk.chunk_id,
+                text=candidate.chunk.text,
+                source_document=candidate.chunk.source_document,
+                section_title=candidate.chunk.section_title,
+                collection=candidate.chunk.collection,
+                rrf_score=candidate.rrf_score,
+                rerank_score=score,
+            )
+            for candidate, score in ranked[:top_n]
+        )
 
 
 def load_models() -> tuple[Any, Any]:
     from fastembed import SparseTextEmbedding, TextEmbedding
 
     return TextEmbedding(model_name=DENSE_MODEL), SparseTextEmbedding(model_name=SPARSE_MODEL)
+
+
+def load_reranker() -> Any:
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+    return TextCrossEncoder(model_name=RERANK_MODEL)
 
 
 def _canonical_chunk_payload(payload: object) -> dict[str, Any]:
@@ -428,7 +557,9 @@ def build_index(
 def open_retriever(index_path: Path, collection_name: str = "counselbot_legal") -> HybridRetriever:
     generation = _resolve_current_generation(index_path)
     dense, sparse = load_models()
-    return HybridRetriever(QdrantClient(path=str(generation)), collection_name, dense, sparse)
+    reranker = load_reranker()
+    client = QdrantClient(path=str(generation))
+    return HybridRetriever(client, collection_name, dense, sparse, reranker)
 
 
 def build_parser() -> argparse.ArgumentParser:

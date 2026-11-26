@@ -44,3 +44,53 @@ Phase 2 and Phase 3 cycles are appended below as implemented.
 
 - **RED:** `pytest tests/test_retrieval.py::test_successful_rebuild_retains_previous_generation_for_inflight_reader -q` failed because successful cleanup deleted the generation previously resolved by a reader.
 - **GREEN:** completed generations are now retained and only abandoned `.staging-*` directories are cleaned automatically; the old generation remains readable after `CURRENT` moves to the new generation.
+
+## Phase 4
+
+### Cross-encoder reranking
+
+- **RED — joint scoring changes order:** `.venv/bin/pytest tests/test_reranking.py::test_cross_encoder_joint_scores_change_rrf_order -q` failed with `TypeError: HybridRetriever.__init__() takes 5 positional arguments but 6 were given`.
+- **GREEN — joint scoring changes order:** the same test passed: `1 passed in 2.37s`; the final order follows cross-encoder scores rather than the original RRF order.
+- **RED — bounded limits:** `.venv/bin/pytest tests/test_reranking.py::test_top_n_cannot_exceed_candidate_limit -q` reached the reranker and failed with an assertion instead of rejecting the invalid limits.
+- **GREEN — bounded limits:** the same test passed: `1 passed in 2.68s`; candidate and final limits must be positive integers and `top_n` cannot exceed `candidate_limit`.
+- **RED — malformed RRF score:** `.venv/bin/pytest tests/test_reranking.py::test_malformed_rrf_score_never_reaches_reranker -q` failed with an uncaught Pydantic validation error.
+- **GREEN — malformed RRF score:** the same test passed: `1 passed in 2.87s`; malformed/non-finite candidate scores are discarded before reranking.
+- **RED — duplicate chunks:** `.venv/bin/pytest tests/test_reranking.py::test_duplicate_chunks_are_reranked_once_using_highest_rrf_score -q` failed because both duplicate points reached the reranker and caused a strict score-count mismatch.
+- **GREEN — duplicate chunks:** the same test passed: `1 passed in 2.51s`; exact duplicates are scored once using the highest deterministic RRF candidate and conflicting duplicate payloads fail closed.
+- **RED — malformed reranker output:** `.venv/bin/pytest tests/test_reranking.py::test_malformed_cross_encoder_scores_fail_closed -q` failed with a raw Pydantic validation error for a non-finite score.
+- **GREEN — malformed reranker output:** the same test passed: `1 passed in 2.99s`; count mismatches, exceptions, non-numeric, boolean, and non-finite reranker scores now fail closed with `RuntimeError`.
+- **GREEN — reranking security regression:** `.venv/bin/pytest tests/test_reranking.py -q` passed `6 passed in 3.03s`, including proof that unauthorized/malformed chunks never reach the reranker, the one filtered RRF query uses ten broad candidates, and final result models omit authorization metadata and candidate IDs.
+- **RED — pinned local model loader:** `.venv/bin/pytest tests/test_reranking.py::test_load_reranker_uses_pinned_small_fastembed_model -q` failed during collection because `RERANK_MODEL` and `load_reranker` did not exist.
+- **GREEN — pinned local model loader:** the same test passed: `1 passed in 2.67s`; the loader uses FastEmbed `TextCrossEncoder` with `Xenova/ms-marco-MiniLM-L-6-v2`, and `fastembed==0.9.1` is pinned.
+- **GREEN — retrieval regression:** `.venv/bin/pytest tests/test_retrieval.py tests/test_reranking.py -q` passed `38 passed in 4.19s`.
+
+### Grounded answers and citations
+
+- **RED — grounded orchestration:** `.venv/bin/pytest tests/test_answers.py::test_answer_uses_only_final_ranked_chunks_and_validated_sources -q` failed during collection with `ModuleNotFoundError: No module named 'counselbot.answers'`.
+- **GREEN — grounded orchestration:** the same test passed: `1 passed in 2.81s`; the provider receives only the final three evidence chunks, an explicit untrusted-evidence instruction and delimiters, and cited sources are deduplicated in ranked order.
+- **RED — neutral empty result:** `.venv/bin/pytest tests/test_answers.py::test_empty_results_return_neutral_message_without_generation -q` failed because the generation provider was called with empty evidence.
+- **GREEN — neutral empty result:** the same test passed: `1 passed in 2.56s`; empty retrieval returns the exact neutral message and empty sources without calling generation.
+- **RED — invented citation:** `.venv/bin/pytest tests/test_answers.py::test_provider_cannot_invent_a_source_citation -q` first failed because provider citation `E99` was silently ignored; a follow-up RED proved an invented `[E99]` answer marker could bypass an allowed structured citation.
+- **GREEN — invented citation:** the final focused test passed: `1 passed in 2.66s`; both structured citation IDs and answer citation markers must belong to the exact final evidence set.
+- **RED — citation mapping:** `.venv/bin/pytest tests/test_answers.py::test_answer_markers_must_match_structured_citations -q` failed because answer marker `[E2]` could disagree with structured citation `E1`.
+- **GREEN — citation mapping:** the same test passed: `1 passed in 2.47s`; answer markers and structured citations must match exactly before sources are returned.
+- **RED — hidden final metadata:** `.venv/bin/pytest tests/test_answers.py::test_hidden_metadata_from_retriever_fails_closed_before_generation -q` failed because an extra `matter_id` field was silently ignored and generation was called.
+- **GREEN — hidden final metadata:** the same test passed: `1 passed in 2.87s`; final evidence models are strict and forbid extra fields before provider construction.
+- **RED — evidence delimiter injection:** `.venv/bin/pytest tests/test_answers.py::test_document_text_cannot_break_untrusted_evidence_delimiters -q` failed because document text could inject a closing evidence tag.
+- **GREEN — evidence delimiter injection:** the same test passed: `1 passed in 2.64s`; evidence text is escaped before prompt rendering while the structured request retains the canonical text.
+- **RED — final evidence bound:** `.venv/bin/pytest tests/test_answers.py::test_more_than_configured_final_chunks_fail_closed_before_generation -q` failed because four chunks reached a service configured for a top three.
+- **GREEN — final evidence bound:** the same test passed: `1 passed in 2.82s`; orchestration independently rejects retriever output larger than `top_n` before generation.
+- **RED — uncited generated answer:** `.venv/bin/pytest tests/test_answers.py::test_generated_answer_requires_at_least_one_final_evidence_citation -q` failed because an answer with no citations was accepted.
+- **GREEN — uncited generated answer:** the same test passed: `1 passed in 2.51s`; non-empty final evidence requires at least one exact final-set citation.
+- **GREEN — answer security regression:** `.venv/bin/pytest tests/test_answers.py -q` passed `8 passed in 2.92s`; provider input contains no chunk IDs, role names, matter names, tools, or extra retrieval authority.
+
+### Fixed-query evaluation
+
+- **RED — private fixed benchmark:** `.venv/bin/pytest tests/test_evaluation.py::test_evaluation_report_has_five_fixed_queries_and_private_mode -q` failed during collection because `counselbot.evaluation` did not exist.
+- **GREEN — private fixed benchmark:** the same test passed: `1 passed in 0.34s`; five fixed queries include expected source and section, and reports are created mode `0600`.
+- **RED — order comparison:** `.venv/bin/pytest tests/test_evaluation.py::test_evaluate_cases_compares_rrf_and_reranked_order -q` failed because `evaluate_cases` did not exist.
+- **GREEN — order comparison:** the same test passed: `1 passed in 2.38s`; reports capture RRF order, reranked order, expected ranks, and top-three relevance.
+- **RED — evaluation CLI:** `.venv/bin/pytest tests/test_evaluation.py::test_evaluation_only_cli_is_available -q` failed because `scripts/evaluate_phase4.py` did not exist.
+- **GREEN — evaluation CLI:** the same test passed: `1 passed in 7.02s`; the CLI exposes only index/output paths and uses fixed trusted contexts embedded in evaluation code.
+- **LIVE — local cross-encoder:** `.venv/bin/python scripts/evaluate_phase4.py --index indexes/counselbot_qdrant --output artifacts/phase-4-evaluation.json` downloaded/loaded the local ONNX model and wrote five outcomes against the 141-point index. All five expected source/section pairs were in the reranked top three; order changed for three of five queries. The report is mode `0600` and ignored through `artifacts/`.
+- **GREEN — final full suite:** `.venv/bin/pytest tests -q` passed `96 passed in 373.16s`; `.venv/bin/python -m pip check` returned `No broken requirements found.` and `git diff --check` was clean.
