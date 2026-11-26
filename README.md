@@ -4,7 +4,7 @@ Private, local implementation of assignment phases 1–3.
 
 ## Phase status
 
-- Phase 1 — foundation and authorization: complete
+- Phase 1 — foundation and internal authorization: complete
 - Phase 2 — Docling ingestion: complete (19 documents / 141 chunks)
 - Phase 3 — Qdrant hybrid retrieval: complete (141 indexed points)
 - Phases 4+ — intentionally not implemented
@@ -18,9 +18,10 @@ All dataset content is synthetic. No data is sent to external services.
 .venv/bin/pytest tests -q
 .venv/bin/counselbot-ingest --dataset data/veridian_legal_dataset --output artifacts/chunks.jsonl
 .venv/bin/counselbot-index build --chunks artifacts/chunks.jsonl --index indexes/counselbot_qdrant
-export COUNSELBOT_SESSION_SECRET="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-.venv/bin/counselbot-index login --users data/veridian_legal_dataset/users_seed.json --username adv.rao
-.venv/bin/counselbot-index query --index indexes/counselbot_qdrant --users data/veridian_legal_dataset/users_seed.json --session-token "$SESSION_TOKEN" --question 'Project Falcon due diligence findings'
 ```
 
-The login command prompts for the password with `getpass`; it has no password argument. Capture its output in `SESSION_TOKEN` without exposing the password on the command line. The query command has no username selector and re-resolves current authorization from the server-owned user seed. The index is embedded Qdrant storage; no server is started and no network interface is bound. Dense and sparse model files are downloaded once, then inference is local.
+The shipped index CLI exposes **only** `build`. Phases 1–3 do not ship a login command, session issuer, or unauthenticated external query interface. Authentication and trusted `AccessContext` creation are deferred to the Phase 6 FastAPI server boundary. `HybridRetriever.search(query, context)` remains an internal API and requires an immutable, validated `AccessContext`; client query models continue to reject caller-supplied identity and authorization fields.
+
+The embedded Qdrant index uses immutable generation directories. A completed generation becomes visible only when a private temporary pointer is atomically replaced over `CURRENT`. The root and generation directories are mode `0700`; `CURRENT` and `.lock` are mode `0600`. Readers validate the pointer and reject symlinks, traversal, and wrong object types before opening Qdrant.
+
+Dense and sparse model files are downloaded once, then inference is local. Embedded Qdrant starts no server and binds no network interface.

@@ -23,8 +23,8 @@ All processing and storage are local. Embedded Qdrant opens no listening socket.
 - Complete role-to-collection mapping for all five roles.
 - One typed, fail-closed authorization predicate implementing collection **AND** role **AND** matter.
 - Client query schema rejects role, matters, username, `access_roles`, and `matter_id` fields.
-- The local demo login authenticates username/password server-side against `users_seed.json` and issues a 15-minute HMAC-SHA256 token with exact issuer `counselbot-local` and audience `counselbot-query`. The secret is supplied through `COUNSELBOT_SESSION_SECRET`; it is not hardcoded. Password entry uses `getpass` and has no command-line option.
-- The query CLI accepts only a session token, not a username. Every query verifies signature, expiry, issuer, audience, and exact minimal claims, then re-reads `users_seed.json` to resolve the user's current role and matters. Authentication failures are generic.
+- The shipped CLI exposes only `build`; it has no `login`, `query`, `--users`, `--username`, password, or `--session-token` path. A same-user local process is not treated as a privileged authentication boundary.
+- Authentication and trusted `AccessContext` issuance are deferred to the Phase 6 FastAPI boundary. Phases 1–3 ship no unauthenticated external query interface. Internal retrieval still requires an immutable validated `AccessContext`, and client query schemas reject identity and authorization fields.
 - Manifest validation rejects malformed fields, unknown roles/collections/matters, absolute paths, traversal, duplicate IDs, missing files, filename mismatch, format mismatch, and extra fields.
 - Tests cover `NONE`, no assignments, single assignment, multiple assignments, wildcard, and the rule that matter membership never overrides role/collection denial.
 
@@ -83,14 +83,16 @@ Collection inspection confirmed named `dense` and `bm25` vector configurations a
 
 Every search executes one `query_points` call with two `Prefetch` branches. Dense and sparse branches each receive the same complete Qdrant filter independently; Qdrant performs server-side reciprocal-rank fusion via `FusionQuery(Fusion.RRF)`. Returned payloads are additionally validated through the canonical strict chunk/access schemas and the same authorization predicate; malformed or unauthorized candidates fail closed and are not sent downstream. This defense-in-depth check does not replace either branch filter.
 
-Index builds validate every JSONL row before embedding or index mutation, reject malformed/extra fields and duplicate `chunk_id` values, and store canonical payloads. Rebuilds create and verify a complete sibling staging index, close embedded Qdrant clients in `finally` blocks, then atomically rename the working index to a backup and promote staging. A failed staging build leaves the prior index byte-for-byte unchanged; successful promotion removes the backup. The live rebuild left exactly 141 points and zero staging/backup paths.
+Index builds validate every JSONL row before embedding or index mutation, reject malformed/extra fields and duplicate `chunk_id` values, and store canonical payloads. The index path is a private root containing `generations/`, `CURRENT`, and `.lock`. Builds hold an exclusive process lock, create a private staging generation, close and reopen Qdrant to verify the exact count, rename it to an immutable generation, fsync it, write a private temporary pointer containing only the validated generation name, and atomically `os.replace` that file over `CURRENT`. Readers reject symlink roots/children, wrong object types, malformed pointers, traversal, and generation symlinks before opening Qdrant. Failures before the pointer swap leave the old `CURRENT` unchanged; cleanup is best-effort and cannot reverse a successful promotion.
+
+The live index was migrated from the legacy layout after the old 141-point collection was verified and the new generation was independently built and verified. The selected generation `generation-d97420cf24a54aecbfcd46367944522e` contains exactly 141 points. Root, `generations/`, and the generation are mode `0700`; `CURRENT` and `.lock` are mode `0600`; no staging directory remains.
 
 ### Live query outcomes
 
 | User | Query | Outcome |
 |---|---|---|
-| `adv.rao` (authenticated session) | `Project Falcon due diligence findings` | Five results; top two were `Project_Falcon_Due_Diligence_Memo.pdf` (`MTR-017`). |
-| `adv.nair` (authenticated session) | same Falcon query | Five results; no Falcon or `MTR-017` point appeared, only `NONE` matters. |
+| `adv.rao` (trusted test context) | `Project Falcon due diligence findings` | Five results; top two were `Project_Falcon_Due_Diligence_Memo.pdf` (`MTR-017`). |
+| `adv.nair` (trusted test context) | same Falcon query | Five results; no Falcon or `MTR-017` point appeared, only `NONE` matters. |
 | `para.sneha` | `settlement approval authority limits` | No litigation point appeared; results were restricted to general/contracts despite Falcon assignment. |
 | `gc.sharma` | `patent IN 512345 NovaGen strategy` | Top four hits came from the `MTR-044` NovaGen strategy note, including the claim-chart section. |
 
@@ -101,7 +103,7 @@ Cross-branch canary tests place an unauthorized dense-dominant point and an unau
 ```bash
 .venv/bin/pytest tests -q
 .venv/bin/pytest tests/test_retrieval.py -q
-.venv/bin/pytest tests/test_sessions.py -q
+.venv/bin/pytest tests/test_cli.py -q
 .venv/bin/python -m pip check
 ```
 
@@ -113,5 +115,5 @@ See `docs/tdd-evidence.md` for the recorded RED/GREEN sequence.
 - Page is `null` for Markdown and for any Docling chunk without page provenance.
 - The local embedding models are small and retrieval quality is not equivalent to a production legal-domain model.
 - First use downloads open model files from Hugging Face; document contents are never uploaded and inference is local.
-- The Phase 1 demo user seed still contains plaintext demo passwords and the query CLI receives the short-lived session token as an argument; this is a local demonstration boundary, not a production credential store or transport.
+- Authentication, session issuance, and the external query transport are intentionally deferred to Phase 6. Until that server boundary exists, retrieval is an internal API used only by trusted code/test harnesses that construct `AccessContext`.
 - Phases 4 and later are intentionally absent.

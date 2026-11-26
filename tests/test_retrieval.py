@@ -1,4 +1,3 @@
-import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +6,13 @@ import pytest
 from qdrant_client import QdrantClient, models
 
 import counselbot.retrieval as retrieval_module
-from counselbot.retrieval import HybridRetriever, _read_chunks, build_access_filter, build_index
+from counselbot.retrieval import (
+    HybridRetriever,
+    _read_chunks,
+    _resolve_current_generation,
+    build_access_filter,
+    build_index,
+)
 from counselbot.security import AccessContext
 
 
@@ -186,8 +191,13 @@ def _write_chunk_rows(path, count):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
-def _seed_index(path, count=1):
-    client = QdrantClient(path=str(path))
+def _seed_generation(root, count=1, name="generation-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"):
+    generations = root / "generations"
+    generation = generations / name
+    root.mkdir(mode=0o700)
+    generations.mkdir(mode=0o700)
+    generation.mkdir(mode=0o700)
+    client = QdrantClient(path=str(generation))
     try:
         client.create_collection(
             "counselbot_legal",
@@ -211,22 +221,29 @@ def _seed_index(path, count=1):
         )
     finally:
         client.close()
+    current = root / "CURRENT"
+    current.write_text(name, encoding="ascii")
+    current.chmod(0o600)
+    return name
 
 
-def _tree_digest(path):
-    digest = hashlib.sha256()
-    for item in sorted(candidate for candidate in path.rglob("*") if candidate.is_file()):
-        digest.update(str(item.relative_to(path)).encode())
-        digest.update(item.read_bytes())
-    return digest.hexdigest()
+def _current_name(index):
+    return (index / "CURRENT").read_text(encoding="ascii").strip()
 
 
-def test_failed_staging_upsert_preserves_existing_index_and_closes_client(tmp_path, monkeypatch):
+def _assert_current_count(index, expected):
+    client = QdrantClient(path=str(_resolve_current_generation(index)))
+    try:
+        assert client.count("counselbot_legal", exact=True).count == expected
+    finally:
+        client.close()
+
+
+def test_failed_staging_upsert_preserves_current_generation_and_closes_client(tmp_path, monkeypatch):
     index = tmp_path / "index"
     chunks = tmp_path / "chunks.jsonl"
-    _seed_index(index)
+    old_name = _seed_generation(index)
     _write_chunk_rows(chunks, 2)
-    before = _tree_digest(index)
     real_client = QdrantClient
     instances = []
 
@@ -252,32 +269,142 @@ def test_failed_staging_upsert_preserves_existing_index_and_closes_client(tmp_pa
     with pytest.raises(RuntimeError, match="injected upsert failure"):
         build_index(chunks, index)
 
-    assert _tree_digest(index) == before
+    assert _current_name(index) == old_name
     assert instances and all(instance.closed for instance in instances)
-    check = real_client(path=str(index))
-    try:
-        assert check.count("counselbot_legal", exact=True).count == 1
-    finally:
-        check.close()
+    _assert_current_count(index, 1)
 
 
-def test_successful_staging_build_atomically_replaces_existing_index(tmp_path, monkeypatch):
+def test_verification_failure_preserves_current_generation(tmp_path, monkeypatch):
     index = tmp_path / "index"
     chunks = tmp_path / "chunks.jsonl"
-    _seed_index(index)
+    old_name = _seed_generation(index)
+    _write_chunk_rows(chunks, 2)
+    monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
+    monkeypatch.setattr(
+        retrieval_module,
+        "_verify_generation",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("injected verification failure")),
+    )
+
+    with pytest.raises(RuntimeError, match="injected verification failure"):
+        build_index(chunks, index)
+
+    assert _current_name(index) == old_name
+    _assert_current_count(index, 1)
+
+
+@pytest.mark.parametrize(
+    ("seam", "message"),
+    [
+        ("_write_current_pointer", "injected pointer write failure"),
+        ("_replace_current_pointer", "injected pointer replace failure"),
+    ],
+)
+def test_pointer_failures_preserve_current_generation(tmp_path, monkeypatch, seam, message):
+    index = tmp_path / "index"
+    chunks = tmp_path / "chunks.jsonl"
+    old_name = _seed_generation(index)
+    _write_chunk_rows(chunks, 2)
+    monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
+    monkeypatch.setattr(
+        retrieval_module,
+        seam,
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError(message)),
+    )
+
+    with pytest.raises(OSError, match=message):
+        build_index(chunks, index)
+
+    assert _current_name(index) == old_name
+    _assert_current_count(index, 1)
+
+
+def test_successful_build_swaps_current_to_exact_complete_generation(tmp_path, monkeypatch):
+    index = tmp_path / "index"
+    chunks = tmp_path / "chunks.jsonl"
+    old_name = _seed_generation(index)
     _write_chunk_rows(chunks, 2)
     monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
 
     report = build_index(chunks, index)
 
     assert report["points"] == 2
-    client = QdrantClient(path=str(index))
-    try:
-        assert client.count("counselbot_legal", exact=True).count == 2
-    finally:
-        client.close()
-    assert not list(tmp_path.glob(".index.staging-*"))
-    assert not list(tmp_path.glob(".index.backup-*"))
+    assert _current_name(index) != old_name
+    assert (index / "CURRENT").read_text(encoding="ascii") == _current_name(index)
+    _assert_current_count(index, 2)
+    assert not list((index / "generations").glob(".staging-*"))
+    assert (index.stat().st_mode & 0o777) == 0o700
+    assert ((index / "generations").stat().st_mode & 0o777) == 0o700
+    assert ((index / "CURRENT").stat().st_mode & 0o777) == 0o600
+    assert ((index / ".lock").stat().st_mode & 0o777) == 0o600
+
+
+def test_cleanup_failure_does_not_fail_successful_pointer_swap(tmp_path, monkeypatch):
+    index = tmp_path / "index"
+    chunks = tmp_path / "chunks.jsonl"
+    old_name = _seed_generation(index)
+    _write_chunk_rows(chunks, 2)
+    monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
+    monkeypatch.setattr(
+        retrieval_module,
+        "_cleanup_generations",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("injected cleanup failure")),
+    )
+
+    report = build_index(chunks, index)
+
+    assert report["points"] == 2
+    assert _current_name(index) != old_name
+    _assert_current_count(index, 2)
+
+
+def test_index_root_must_not_be_symlink(tmp_path, monkeypatch):
+    real_root = tmp_path / "real"
+    real_root.mkdir()
+    index = tmp_path / "index"
+    index.symlink_to(real_root, target_is_directory=True)
+    chunks = tmp_path / "chunks.jsonl"
+    _write_chunk_rows(chunks, 1)
+    monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
+
+    with pytest.raises(ValueError, match="symlink"):
+        build_index(chunks, index)
+
+
+def test_index_root_must_not_be_regular_file(tmp_path, monkeypatch):
+    index = tmp_path / "index"
+    index.write_text("not a directory", encoding="utf-8")
+    chunks = tmp_path / "chunks.jsonl"
+    _write_chunk_rows(chunks, 1)
+    monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
+
+    with pytest.raises(ValueError, match="directory"):
+        build_index(chunks, index)
+
+
+@pytest.mark.parametrize("child", ["generations", "CURRENT"])
+def test_required_index_children_must_not_be_symlinks(tmp_path, monkeypatch, child):
+    index = tmp_path / "index"
+    index.mkdir()
+    target = tmp_path / "target"
+    target.mkdir() if child == "generations" else target.write_text("generation-x\n")
+    (index / child).symlink_to(target, target_is_directory=child == "generations")
+    chunks = tmp_path / "chunks.jsonl"
+    _write_chunk_rows(chunks, 1)
+    monkeypatch.setattr(retrieval_module, "load_models", lambda: (DenseStub(), SparseStub()))
+
+    with pytest.raises(ValueError, match="symlink"):
+        build_index(chunks, index)
+
+
+def test_reader_rejects_malicious_current_pointer_traversal(tmp_path):
+    index = tmp_path / "index"
+    generations = index / "generations"
+    generations.mkdir(parents=True)
+    (index / "CURRENT").write_text("../outside\n", encoding="ascii")
+
+    with pytest.raises(ValueError, match="CURRENT"):
+        _resolve_current_generation(index)
 
 
 def _canary_client(tmp_path: Path) -> QdrantClient:

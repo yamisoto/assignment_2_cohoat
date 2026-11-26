@@ -23,13 +23,19 @@ Phase 2 and Phase 3 cycles are appended below as implemented.
 - **GREEN — retrieval suite:** `pytest tests/test_retrieval.py -q` passed: `4 passed`, including dense-only and sparse-only unauthorized canaries.
 - **GREEN — real index:** the build CLI created 141 Qdrant points with named `dense` (384 dimensions) and `bm25` sparse vectors; live queries were run for `adv.rao`, `adv.nair`, `para.sneha`, and `gc.sharma`.
 
-## Independent-review blocker fixes
+## Review fix cycles
 
-- **RED — canonical metadata:** the focused authorization run failed because a normal JSON `access_roles` array was rejected as not being a strict `frozenset`; malformed container cases already failed closed. **GREEN:** `5 passed` after canonical validation accepted serialized arrays/trusted sets and normalized to an immutable `frozenset`.
-- **RED — storage and returned payload validation:** the focused retrieval run reported `10 failed, 1 passed`; malformed rows were accepted, duplicate `chunk_id` values were accepted, and malformed existing-index payloads were returned. **GREEN:** `11 passed` after strict `ChunkRecord` validation, canonical serialization, duplicate rejection, and fail-closed candidate validation.
-- **RED — authenticated sessions:** `tests/test_sessions.py` failed collection because `build_parser` and the session module did not exist. **GREEN:** `13 passed`, covering generic login failures, forged role/matter/wildcard claims, changed/expired tokens, wrong secret/issuer/audience, deleted users, server-side authorization re-resolution, and removal of `--username` from the query CLI.
-- **RED — non-destructive rebuild and limits:** the focused run reported `5 failed, 1 passed`; non-positive limits were accepted and an injected upsert failure changed the working index. **GREEN:** `6 passed` after validating limits and building/verifying a closed staging index before atomic promotion with backup/rollback.
-- **GREEN — focused suites:** `tests/test_authorization.py tests/test_sessions.py` passed `35`; `tests/test_retrieval.py` passed `21`.
-- **GREEN — full suite:** `.venv/bin/pytest tests -q` passed `77 passed in 289.60s`.
+### First review
+
+- **RED — canonical metadata:** focused authorization tests exposed rejection of normal serialized `access_roles` arrays. **GREEN:** canonical validation normalizes serialized arrays/trusted sets to immutable `frozenset` values.
+- **RED — storage and returned payload validation:** focused retrieval tests exposed malformed rows, duplicate `chunk_id` values, and malformed stored payloads. **GREEN:** strict `ChunkRecord` validation, canonical serialization, duplicate rejection, and fail-closed candidate validation.
+- **RED — search limits:** focused retrieval tests showed non-positive limits were accepted. **GREEN:** both limits must be positive.
+
+### Second review: trust boundary and atomic generations
+
+- **RED — CLI boundary:** `tests/test_cli.py` reported `2 failed, 2 passed` because `login`, `query`, `--users`, `--username`, and `--session-token` were exposed. **GREEN:** `4 passed`; the CLI exposes only `build`. The HMAC session module and its authentication tests were removed because no Phase 1–3 production path uses them.
+- **RED — generation promotion:** the retrieval suite initially failed collection because `_resolve_current_generation` did not exist. Subsequent focused failures drove exact pointer content and required-child symlink rejection. **GREEN:** `30 passed` with fault injection for upsert/build failure, verification failure, pointer-write failure, pointer-replace failure, cleanup failure, symlink roots/children, regular-file roots, and malicious pointer traversal.
+- **GREEN — full suite:** `.venv/bin/pytest tests -q` passed `77 passed in 326.53s`.
 - **GREEN — environment:** `.venv/bin/python -m pip check` returned `No broken requirements found.`
-- **LIVE — authenticated local retrieval:** sessions were issued by the `login` CLI using `getpass` and `COUNSELBOT_SESSION_SECRET`. `adv.rao` received two `MTR-017` Falcon hits; independently authenticated `adv.nair` received five results with no `MTR-017` hit. The rebuilt collection contained exactly 141 points and left no staging/backup directory.
+- **LIVE — migration:** the legacy collection was verified at 141 points before a new generation-layout index was built independently. The selected generation `generation-d97420cf24a54aecbfcd46367944522e` was then verified at exactly 141 points with modes `0700` for directories and `0600` for `CURRENT`/`.lock`, and no staging leftovers.
+- **LIVE — trusted internal retrieval:** an internal test harness constructed immutable contexts. `adv.rao` received five results with two leading `MTR-017` Falcon hits; `adv.nair` received five results with no Falcon or `MTR-017` hit.
