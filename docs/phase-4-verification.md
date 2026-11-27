@@ -59,7 +59,7 @@ The cross-encoder changed the top-three ordering for three of five queries. All 
 # 38 passed in 4.19s
 
 .venv/bin/pytest tests/test_answers.py -q
-# 8 passed in 2.92s
+# 14 passed
 
 .venv/bin/pytest tests/test_evaluation.py -q
 # 3 passed in 7.24s
