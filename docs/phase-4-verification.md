@@ -70,8 +70,11 @@ stat -c '%a %s %n' artifacts/phase-4-evaluation.json
 git check-ignore -v artifacts/phase-4-evaluation.json
 # .gitignore:11:artifacts/ artifacts/phase-4-evaluation.json
 
-.venv/bin/pytest tests -q
-# 96 passed in 373.16s (0:06:13)
+.venv/bin/pytest tests/test_ingestion.py -q
+# 3 passed
+
+.venv/bin/pytest tests --ignore=tests/test_ingestion.py -q
+# 99 passed
 
 .venv/bin/python -m pip check
 # No broken requirements found.
@@ -82,7 +85,7 @@ git diff --check
 
 ## Final verification
 
-The full 96-test suite passed, dependency consistency passed, the live report still contains exactly 141 indexed points and five fixed-query outcomes, and the final Git whitespace check was clean.
+All 102 tests passed in split runs (3 ingestion and 99 remaining tests), dependency consistency passed, the live report still contains exactly 141 indexed points and five fixed-query outcomes, and the final Git whitespace check was clean. Citation validation rejects whitespace-altered, lowercase, nested, unmatched, or source-label square-bracket markers; only exact allowed `[E<number>]` markers may appear in provider output.
 
 ## Limitations
 

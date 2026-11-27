@@ -18,6 +18,7 @@ UNTRUSTED_EVIDENCE_INSTRUCTION = (
     "Cite evidence only with the supplied citation IDs."
 )
 NO_ACCESSIBLE_RESULTS_MESSAGE = "No accessible results were found for your question."
+_CITATION_MARKER = re.compile(r"\[E[1-9][0-9]*\]")
 
 
 class SourceCitation(BaseModel):
@@ -145,7 +146,13 @@ class AnswerService:
         if not requested_ids:
             raise RuntimeError("generation provider returned no citations; at least one citation is required")
         allowed_ids = {item.citation_id for item in evidence}
-        answer_ids = set(re.findall(r"\[(E[1-9][0-9]*)\]", generated.answer))
+        residual_answer = _CITATION_MARKER.sub("", generated.answer)
+        if "[" in residual_answer or "]" in residual_answer:
+            raise RuntimeError("generation provider returned an invalid citation marker")
+        answer_ids = {
+            marker.group(0)[1:-1]
+            for marker in _CITATION_MARKER.finditer(generated.answer)
+        }
         if not requested_ids <= allowed_ids or not answer_ids <= allowed_ids:
             raise RuntimeError("generation provider returned an invented citation")
         if answer_ids != requested_ids:

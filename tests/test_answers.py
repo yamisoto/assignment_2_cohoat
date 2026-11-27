@@ -284,3 +284,31 @@ def test_generated_answer_requires_at_least_one_final_evidence_citation():
 
     with pytest.raises(RuntimeError, match="at least one citation"):
         service.answer("question", context())
+
+
+@pytest.mark.parametrize(
+    "invalid_marker",
+    ["[ E99 ]", "[e99]", "[E 99]", "[Source 99]", "[[E99]]", "[E99"],
+)
+def test_every_square_bracket_marker_must_use_exact_allowed_citation_grammar(invalid_marker):
+    class MalformedCitationProvider:
+        def generate(self, request):
+            return GeneratedAnswer(
+                answer=f"Grounded claim [E1]. Invented source {invalid_marker}.",
+                citations=("E1",),
+            )
+
+    ranked = (
+        chunk(
+            "DOC-001:0001",
+            "Vendor_MSA_Template.pdf",
+            "Termination",
+            "contracts",
+            "Termination\nTrusted evidence.",
+            0.9,
+        ),
+    )
+    service = AnswerService(FixedRetriever(ranked), MalformedCitationProvider())
+
+    with pytest.raises(RuntimeError, match="invalid citation marker"):
+        service.answer("question", context())
