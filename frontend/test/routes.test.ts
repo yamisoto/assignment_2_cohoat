@@ -17,13 +17,14 @@ import { POST as logout } from "@/app/api/session/logout/route";
 import { GET as me } from "@/app/api/session/me/route";
 import { POST as chat } from "@/app/api/chat/route";
 
-function mutation(path: string, body?: unknown) {
+function mutation(path: string, body?: unknown, extraHeaders: Record<string, string> = {}) {
   return new Request(`http://127.0.0.1:3000${path}`, {
     method: "POST",
     headers: {
       host: "127.0.0.1:3000",
       origin: "http://127.0.0.1:3000",
-      ...(body === undefined ? {} : { "content-type": "application/json" })
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...extraHeaders
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
@@ -51,6 +52,21 @@ describe("BFF route handlers", () => {
     expect(cookie).toContain("SameSite=strict");
     expect(cookie).toContain("Max-Age=900");
     expect(cookie).not.toContain("fixture-password");
+  });
+
+  it("clears an existing session cookie when login receives upstream 401", async () => {
+    mocks.upstream.mockResolvedValue({ status: 401, data: { detail: "private" } });
+    const response = await login(mutation(
+      "/api/session/login",
+      { username: "adv.rao" },
+      { cookie: `counselbot_session=${mocks.token}` }
+    ));
+
+    expect(response.status).toBe(401);
+    const cookie = response.headers.get("set-cookie") ?? "";
+    expect(cookie).toContain("counselbot_session=");
+    expect(cookie).toContain("Max-Age=0");
+    expect(cookie).toContain("Expires=Thu, 01 Jan 1970 00:00:00 GMT");
   });
 
   it("rejects non-allowlisted login before contacting the API", async () => {

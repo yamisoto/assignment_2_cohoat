@@ -1,13 +1,14 @@
 # Phase 7 verification
 
-Verified from `/opt/data/projects/counselbot` on 2026-11-28 through 23:14:59 UTC.
+Verified from `/opt/data/projects/counselbot` on 2026-11-28 through 23:48:02 UTC.
 
 ## Delivered boundary
 
 - `frontend/` is a Next.js 16.4.6 App Router application with eight one-click seeded identities, authenticated chat, suggested questions, `/me`-derived role/collection/matter context, retrieval and access badges, source document/section cards, and loading/error/empty/logout/access-neutral states.
 - The browser login payload is exactly `{username}`. It has no role, matter, collection, password, token, local-storage, or session-storage authority path.
-- The BFF requires explicit local demo mode, maps only the eight exact usernames, inserts the demo password server-side, and permits only `POST /login`, `GET /me`, and `POST /chat` at an exact `http://127.0.0.1[:port]` upstream origin.
-- Requests reject cross-site mutation metadata, non-JSON bodies, bodies above 8 KiB, extra fields, unsupported methods/paths/options/headers, redirects, responses above 1 MiB, and requests exceeding five seconds.
+- The BFF requires explicit local demo mode, maps only the eight exact usernames, inserts the demo password server-side, and permits only `POST /login`, `GET /me`, and `POST /chat` at an upstream origin whose raw value is exactly `http://127.0.0.1` or `http://127.0.0.1:<port>`, where `<port>` is canonical decimal `1`–`65535` with no leading zero. WHATWG aliases, userinfo, whitespace, trailing slash/dot, paths, queries, fragments, IPv6, and alternate IPv4 spellings are rejected before URL normalization.
+- Mutation requests require a canonical loopback `Host` and either exact same-origin fetch metadata or an exact canonical `http(s)://<Host>` `Origin`. Userinfo, a serialized trailing slash, paths, queries, fragments, malformed/duplicate/comma values, non-canonical ports, whitespace, and controls fail closed even though browsers normally omit URL components from `Origin`.
+- Requests also reject cross-site mutation metadata, non-JSON bodies, bodies above 8 KiB, extra fields, unsupported methods/paths/options/headers, redirects, responses above 1 MiB, and requests exceeding five seconds.
 - Backend tokens are accepted only in bounded upstream responses and stored in `counselbot_session` with HttpOnly, SameSite=Strict, path `/`, a maximum 900-second lifetime, and `Secure` in production. Upstream 401 responses clear the cookie.
 - Next emits CSP, no-referrer, nosniff, frame denial, permissions, opener, and no-store headers; all assets are local. Next telemetry is disabled in dev/build/start scripts.
 
@@ -18,7 +19,7 @@ From `frontend/`:
 ```text
 npm test
   Test Files  4 passed (4)
-  Tests       23 passed (23)
+  Tests       24 passed (24)
 
 npm run lint
   exit 0, no warnings
@@ -39,7 +40,7 @@ Repository regression verification:
 
 ```text
 .venv/bin/pytest tests -q
-  225 passed in 306.28s
+  225 passed in 268.18s
 
 .venv/bin/python -m pip check
   No broken requirements found.
@@ -55,6 +56,17 @@ sha256sum data/veridian_legal_dataset/veridian_legal.db
 ```
 
 `frontend/node_modules/`, `frontend/.next/`, coverage output, and TypeScript build info are ignored. `frontend/package-lock.json` is tracked.
+
+### Fail-closed review correction
+
+Focused tests were observed RED before each production change:
+
+- Mutation-origin regression: `https://127.0.0.1:3000` first failed because HTTPS was not supported; the completed adversarial table covers userinfo/path/query/fragment and non-canonical serialization. GREEN: the focused test passed `1 passed`, and canonical `http`/`https` origins now require exact Host equality and serialization.
+- Upstream-origin regression: `http://127.0.0.1/` reached request validation and failed with `upstream headers` rather than `upstream configuration`, proving WHATWG-normalized input passed configuration validation. GREEN: the focused 25-rejection/five-success table passed `1 passed` after raw syntax validation was added before URL consistency checks. A follow-up RED showed canonical port 80 was incorrectly rejected after WHATWG omitted the default port; consistency now accounts for that normalization while preserving the exact validated raw value.
+- Login-401 regression: an existing `counselbot_session` received no deletion header (`expected '' to contain 'counselbot_session='`). GREEN: the focused handler test passed `1 passed` with an epoch expiry and `Max-Age=0`.
+- Combined focused suites passed `15 passed`; the full frontend suite passed `24 passed`.
+
+A rebuilt production server on `127.0.0.1:13000` returned 200 for the canonical login origin. Userinfo, query, fragment, path, comma Origin, duplicate Origin, malformed URL, and comma Host probes each returned 403 with the generic invalid-request body. The deterministic API fixture remained loopback-only. Both processes were stopped, and `/proc/net/tcp*` confirmed no listener remained on ports 13000 or 18080.
 
 ## Real production smoke
 

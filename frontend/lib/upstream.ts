@@ -18,11 +18,14 @@ function validateRequest(path: string, init: RequestInit): Headers {
 }
 
 function apiOrigin(raw: string): string {
+  const match = /^http:\/\/127\.0\.0\.1(?::([1-9]\d{0,4}))?$/.exec(raw);
+  if (!match || (match[1] !== undefined && Number(match[1]) > 65535)) throw new Error("upstream configuration");
+
   let url: URL;
   try { url = new URL(raw); } catch { throw new Error("upstream configuration"); }
-  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new Error("upstream configuration");
-  if (url.port && (!/^\d+$/.test(url.port) || Number(url.port) < 1 || Number(url.port) > 65535)) throw new Error("upstream configuration");
-  return url.origin;
+  const expectedPort = match[1] === "80" ? "" : (match[1] ?? "");
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.port !== expectedPort || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new Error("upstream configuration");
+  return raw;
 }
 
 async function boundedBody(response: Response): Promise<string> {

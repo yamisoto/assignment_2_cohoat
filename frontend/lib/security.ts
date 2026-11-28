@@ -13,16 +13,29 @@ async function strictJson(request: Request): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
+function canonicalLoopbackHost(raw: string | null): raw is string {
+  if (!raw) return false;
+  const match = /^(?:127\.0\.0\.1|\[::1\])(?::([1-9]\d{0,4}))?$/.exec(raw);
+  return match !== null && (match[1] === undefined || Number(match[1]) <= 65535);
+}
+
 export function allowedOrigin(request: Request): boolean {
   const host = request.headers.get("host");
-  if (!host || !/^(?:127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host)) return false;
+  if (!canonicalLoopbackHost(host)) return false;
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin") return false;
   const origin = request.headers.get("origin");
   if (origin) {
     try {
       const parsed = new URL(origin);
-      return parsed.protocol === "http:" && parsed.host === host;
+      return (parsed.protocol === "http:" || parsed.protocol === "https:")
+        && !parsed.username
+        && !parsed.password
+        && parsed.pathname === "/"
+        && !parsed.search
+        && !parsed.hash
+        && parsed.host === host
+        && origin === parsed.origin;
     } catch { return false; }
   }
   return site === "same-origin";

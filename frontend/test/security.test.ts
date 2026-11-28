@@ -6,11 +6,47 @@ function request(body: string, headers: Record<string, string> = {}) {
   return new Request("http://127.0.0.1:3000/api/test", { method: "POST", body, headers: { "content-type": "application/json", ...headers } });
 }
 
+function rawMetadataRequest(host: string, origin: string): Request {
+  return {
+    headers: {
+      get: (name: string) => ({ host, origin } as Record<string, string>)[name.toLowerCase()] ?? null
+    }
+  } as unknown as Request;
+}
+
 describe("BFF request security", () => {
-  it("accepts same-origin and same-origin fetch metadata, and rejects cross-site requests", () => {
+  it("accepts only a canonical exact mutation origin and request Host", () => {
     expect(allowedOrigin(request("{}", { origin: "http://127.0.0.1:3000", host: "127.0.0.1:3000" }))).toBe(true);
+    expect(allowedOrigin(request("{}", { origin: "https://127.0.0.1:3000", host: "127.0.0.1:3000" }))).toBe(true);
     expect(allowedOrigin(request("{}", { "sec-fetch-site": "same-origin", host: "127.0.0.1:3000" }))).toBe(true);
-    expect(allowedOrigin(request("{}", { origin: "https://evil.example", host: "127.0.0.1:3000" }))).toBe(false);
+
+    for (const origin of [
+      "http://evil@127.0.0.1:3000",
+      "http://user:password@127.0.0.1:3000",
+      "http://127.0.0.1:3000/extra",
+      "http://127.0.0.1:3000/?x=1",
+      "http://127.0.0.1:3000/#fragment",
+      "http://127.0.0.1:3000/",
+      "http://127.0.0.1:3000, http://127.0.0.1:3000",
+      "not a URL",
+      "https://evil.example"
+    ]) {
+      expect(allowedOrigin(request("{}", { origin, host: "127.0.0.1:3000" })), origin).toBe(false);
+    }
+
+    for (const host of [
+      "127.0.0.1:03000",
+      "127.0.0.1:0",
+      "127.0.0.1:65536",
+      "127.0.0.1,127.0.0.1",
+      "127.0.0.1:3000, 127.0.0.1:3000",
+      " 127.0.0.1:3000",
+      "evil@127.0.0.1:3000",
+      "127.0.0.1:3000/path"
+    ]) {
+      expect(allowedOrigin(rawMetadataRequest(host, "http://127.0.0.1:3000")), host).toBe(false);
+    }
+
     expect(allowedOrigin(request("{}", { "sec-fetch-site": "cross-site", host: "127.0.0.1:3000" }))).toBe(false);
   });
 
@@ -28,10 +64,43 @@ describe("BFF request security", () => {
     await expect(parseQuestion(request('{"question":"ok"}', { "content-length": "999999" }))).rejects.toThrow();
   });
 
-  it("rejects non-loopback upstream origins", async () => {
-    await expect(upstreamRequest("/me", {}, "http://localhost:8000")).rejects.toThrow("configuration");
-    await expect(upstreamRequest("/me", {}, "https://127.0.0.1:8000")).rejects.toThrow("configuration");
-    await expect(upstreamRequest("/me", {}, "http://127.0.0.1:8000/path")).rejects.toThrow("configuration");
+  it("accepts only the exact raw loopback upstream origin syntax", async () => {
+    const rejected = [
+      "http://localhost:8000",
+      "https://127.0.0.1:8000",
+      "http://127.0.0.1/",
+      "http://127.0.0.1:8000/path",
+      "http://127.0.0.1:8000?query=1",
+      "http://127.0.0.1:8000#fragment",
+      "http://user@127.0.0.1:8000",
+      "http://user:password@127.0.0.1:8000",
+      "http://127.0.0.1.:8000",
+      "http://127.1:8000",
+      "http://2130706433:8000",
+      "http://0177.0.0.1:8000",
+      "http://0x7f000001:8000",
+      "http://[::1]:8000",
+      "http://[::ffff:127.0.0.1]:8000",
+      "http:/127.0.0.1:8000",
+      "http:////127.0.0.1:8000",
+      " http://127.0.0.1:8000",
+      "http://127.0.0.1:8000 ",
+      "http://127.0.0.1:8000\n",
+      "http://127.0.0.1:0",
+      "http://127.0.0.1:00",
+      "http://127.0.0.1:01",
+      "http://127.0.0.1:080",
+      "http://127.0.0.1:65536"
+    ];
+    for (const origin of rejected) {
+      await expect(upstreamRequest("/me", {}, origin), origin).rejects.toThrow("configuration");
+    }
+
+    const fetchMock = vi.fn().mockImplementation(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    for (const origin of ["http://127.0.0.1", "http://127.0.0.1:1", "http://127.0.0.1:80", "http://127.0.0.1:8000", "http://127.0.0.1:65535"]) {
+      await expect(upstreamRequest("/me", { headers: { authorization: "Bearer test-token" } }, origin), origin).resolves.toEqual({ status: 200, data: {} });
+    }
   });
 
   it("rejects redirects and bounds upstream responses", async () => {
