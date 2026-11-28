@@ -1,6 +1,6 @@
 # CounselBot
 
-Private, local implementation of assignment phases 1–6.
+Private, local implementation of assignment phases 1–7.
 
 ## Phase status
 
@@ -10,6 +10,7 @@ Private, local implementation of assignment phases 1–6.
 - Phase 4 — local cross-encoder reranking and grounded answer orchestration: complete
 - Phase 5 — scoped, read-only SQL RAG: complete
 - Phase 6 — authenticated loopback-only FastAPI boundary: complete
+- Phase 7 — secure loopback-only Next.js legal workbench and BFF: complete
 
 All dataset content is synthetic. No data is sent to external services. Document generation, SQL generation, and SQL answer formatting are provider-neutral seams; no cloud or paid provider is configured by default.
 
@@ -38,6 +39,23 @@ Pinned `sqlglot` accepts one constrained `SELECT` only. Raw/schema tables, comme
 Explicit demo mode requires `COUNSELBOT_MODE=local-demo` and a `COUNSELBOT_TOKEN_SECRET` of at least 32 bytes. Run `.venv/bin/counselbot-api`; its launcher accepts exact `127.0.0.1` only. The default runtime loads demo users only in this mode but leaves answer providers unconfigured, so health remains accurately `not_ready` until trusted local composition injects them. There is no CORS middleware or access logging.
 
 Tokens use exact HS256/issuer/audience/time/JTI claims and short TTL. Current role, matters, wildcard state, and auth version must exactly match server data. Login errors are generic with constant-time comparison and local lockout. Security headers, body limits, neutral no-result responses, and role-safe collection lookup are enforced.
+
+## Phase 7 frontend
+
+The `frontend/` Next.js app is a local legal workbench. Eight one-click demo cards send only an allowlisted username to the same-origin BFF. The BFF inserts `COUNSELBOT_DEMO_PASSWORD` (default `demo@123`) only when `COUNSELBOT_LOCAL_DEMO=true`, calls only the exact loopback HTTP origin in `COUNSELBOT_API_ORIGIN` (default `http://127.0.0.1:8000`), and stores the backend token only in an HttpOnly, SameSite=Strict session cookie. The browser receives role, collections, and matters from `/me`; there are no authority selectors or browser credential stores.
+
+Start the accepted API composition first, then run the production frontend locally:
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run lint
+npm run build
+COUNSELBOT_LOCAL_DEMO=true COUNSELBOT_API_ORIGIN=http://127.0.0.1:8000 npm start
+```
+
+`npm start` binds exact `127.0.0.1` and disables Next telemetry. Set `COUNSELBOT_DEMO_PASSWORD` when the backend demo password differs from the seeded local default. Do not enable local demo mode outside this loopback-only demonstration. See `docs/phase-7-verification.md` for the verified commands, live fixture smoke, and limitations.
 
 ## Existing local retrieval guarantees
 
