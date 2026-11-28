@@ -5,6 +5,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
 import time
+import threading
 from pathlib import Path
 from typing import get_args, get_type_hints
 
@@ -326,6 +327,78 @@ def test_login_failure_maximum_cannot_be_configured_below_known_user_count():
         create_app(settings=settings(max_login_failure_entries=1), user_store=store)
 
 
+def test_active_token_limits_are_validated():
+    with pytest.raises(ValueError, match="per-user active token"):
+        settings(max_active_tokens=2, max_active_tokens_per_user=3)
+
+
+def test_concurrent_jti_registration_has_no_lost_updates_under_cap(monkeypatch):
+    now = 1_000
+    monkeypatch.setattr("counselbot.api.time.time", lambda: now)
+    store = UserStore.from_seed(SEED)
+    config = settings(max_active_tokens=32, max_active_tokens_per_user=32)
+    barrier = threading.Barrier(16)
+
+    def register(index):
+        barrier.wait()
+        store.register_jti(f"jti-{index:02d}", "adv.rao", now + 60, 1, config)
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        list(pool.map(register, range(16)))
+
+    assert len(store._issued_jtis) == 16
+    assert all(store.jti_is_current(f"jti-{index:02d}", "adv.rao", 1) for index in range(16))
+
+
+def test_active_jtis_prune_expiry_and_evict_oldest_predictably(monkeypatch):
+    now = [1_000]
+    monkeypatch.setattr("counselbot.api.time.time", lambda: now[0])
+    store = UserStore.from_seed(SEED)
+    config = settings(max_active_tokens=3, max_active_tokens_per_user=2)
+
+    store.register_jti("rao-old", "adv.rao", 1_100, 1, config)
+    store.register_jti("rao-new", "adv.rao", 1_100, 1, config)
+    store.register_jti("rao-newest", "adv.rao", 1_100, 1, config)
+    assert not store.jti_is_current("rao-old", "adv.rao", 1)
+    assert store.jti_is_current("rao-new", "adv.rao", 1)
+    assert store.jti_is_current("rao-newest", "adv.rao", 1)
+
+    store.register_jti("nair-old", "adv.nair", 1_001, 1, config)
+    store.register_jti("gc-new", "gc.sharma", 1_100, 1, config)
+    assert not store.jti_is_current("rao-new", "adv.rao", 1)
+    assert len(store._issued_jtis) == 3
+
+    now[0] = 1_002
+    assert not store.jti_is_current("nair-old", "adv.nair", 1)
+    assert len(store._issued_jtis) == 2
+
+
+def test_concurrent_jti_registration_respects_per_user_and_global_bounds(monkeypatch):
+    now = 1_000
+    monkeypatch.setattr("counselbot.api.time.time", lambda: now)
+    store = UserStore.from_seed(SEED)
+    config = settings(max_active_tokens=7, max_active_tokens_per_user=3)
+    registrations = [
+        (f"jti-{index:02d}", ("adv.rao", "adv.nair", "gc.sharma")[index % 3])
+        for index in range(30)
+    ]
+    barrier = threading.Barrier(len(registrations))
+
+    def register(item):
+        jti, username = item
+        barrier.wait()
+        store.register_jti(jti, username, now + 60, 1, config)
+
+    with ThreadPoolExecutor(max_workers=len(registrations)) as pool:
+        list(pool.map(register, registrations))
+
+    assert len(store._issued_jtis) == 7
+    assert all(
+        sum(value[0] == username for value in store._issued_jtis.values()) <= 3
+        for username in {username for _jti, username in registrations}
+    )
+
+
 def test_security_middleware_overrides_weaker_route_headers():
     from fastapi import Response
 
@@ -343,9 +416,8 @@ def test_security_middleware_overrides_weaker_route_headers():
 
 @pytest.mark.parametrize("question", [
     "How many contracts concern MTR-031?",
-    "How many contracts concern Meridian?",
     "How many contracts concern MTR-999?",
-    "How many contracts concern Project-Aurora?",
+    "How many contracts concern Project Meridian?",
 ])
 def test_restricted_and_fabricated_analytical_matters_are_identically_neutral(question):
     sql = SQL()
@@ -364,8 +436,8 @@ def test_restricted_and_fabricated_analytical_matters_are_identically_neutral(qu
 
 @pytest.mark.parametrize("question", [
     "How many contracts concern MTR-017?",
-    "How many contracts concern Falcon?",
     "How many contracts concern Project Falcon?",
+    "How many contracts concern matter Falcon?",
 ])
 def test_permitted_explicit_matter_is_passed_as_trusted_narrow_scope(question):
     sql = SQL()
@@ -375,6 +447,67 @@ def test_permitted_explicit_matter_is_passed_as_trusted_narrow_scope(question):
     assert response.status_code == 200
     assert response.json()["access_status"] == "ok"
     assert sql.calls == [(question, frozenset({"MTR-017"}))]
+
+
+@pytest.mark.parametrize("question", [
+    "How many contracts mention Falcon Insurance?",
+    "How many contracts mention Harbor Freight?",
+    "How many contracts concern project management?",
+    "How many contracts concern unrelated falconry?",
+    "How many contracts concern Project Aurora?",
+])
+def test_ordinary_names_and_unknown_projects_are_not_matter_targets(question):
+    sql = SQL()
+    with client(sql=sql) as c:
+        token = login(c, "adv.rao")
+        response = c.post("/chat", headers=auth(token), json={"question": question})
+    assert response.status_code == 200
+    assert response.json()["access_status"] == "ok"
+    assert sql.calls == [(question, None)]
+
+
+@pytest.mark.parametrize("question", [
+    "Show the counterparty clause.",
+    "Which account owns this agreement?",
+    "Summarize the contract.",
+    "What does the showcase agreement say?",
+    "What is the total liability clause?",
+])
+def test_document_words_containing_router_substrings_remain_hybrid(question):
+    with client() as c:
+        token = login(c, "adv.rao")
+        response = c.post("/chat", headers=auth(token), json={"question": question})
+    assert response.status_code == 200
+    assert response.json()["retrieval_type"] == "hybrid_rag"
+
+
+@pytest.mark.parametrize("question", [
+    "How many contracts are active?",
+    "Count contracts by status.",
+    "What is the sum of contract values?",
+    "Give the average contract value.",
+    "Aggregate contracts by owner.",
+    "Show a breakdown by status.",
+    "Group by business unit.",
+    "List contracts expiring this year.",
+    "What is the total exposure?",
+    "What is the total number of claims?",
+])
+def test_clear_analytical_phrases_route_to_sql(question):
+    with client() as c:
+        token = login(c, "gc.sharma")
+        response = c.post("/chat", headers=auth(token), json={"question": question})
+    assert response.status_code == 200
+    assert response.json()["retrieval_type"] == "sql_rag"
+
+
+def test_litigation_restriction_uses_whole_words_not_showcase():
+    with client() as c:
+        token = login(c, "adv.rao")
+        allowed = c.post("/chat", headers=auth(token), json={"question": "Count showcase contracts"})
+        blocked = c.post("/chat", headers=auth(token), json={"question": "Count open cases"})
+    assert allowed.json()["access_status"] == "ok"
+    assert blocked.json()["access_status"] == "role_restricted"
 
 
 def test_chat_response_assignment_fields_are_closed_literals():

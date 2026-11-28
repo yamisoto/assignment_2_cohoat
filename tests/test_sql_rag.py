@@ -207,6 +207,57 @@ def test_generated_sql_length_is_rejected_before_parser(monkeypatch):
     assert called is False
 
 
+def test_nested_select_projection_limit_cannot_be_bypassed():
+    projections = ",".join("contract_id" for _ in range(33))
+    sql = f"SELECT contract_id FROM (SELECT {projections} FROM scoped_contracts_register)"
+    svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
+    with pytest.raises(ValueError, match="projection count"):
+        svc.answer("question")
+    assert not fmt.requests
+
+
+@pytest.mark.parametrize("clause", ["GROUP BY", "ORDER BY"])
+def test_nested_select_group_and_order_limits_cannot_be_bypassed(clause):
+    items = ",".join("contract_id" for _ in range(33))
+    sql = f"SELECT contract_id FROM (SELECT contract_id FROM scoped_contracts_register {clause} {items})"
+    svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
+    with pytest.raises(ValueError, match="grouping or ordering"):
+        svc.answer("question")
+    assert not fmt.requests
+
+
+def test_nested_select_predicate_limit_cannot_be_bypassed():
+    predicates = " OR ".join("status='Active'" for _ in range(101))
+    sql = f"SELECT contract_id FROM (SELECT contract_id FROM scoped_contracts_register WHERE {predicates})"
+    svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
+    with pytest.raises(ValueError, match="unsafe SQL"):
+        svc.answer("question")
+    assert not fmt.requests
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT '(' || ')' || '(((((((((((((((((((((((((((((((((((((((((' AS status FROM scoped_contracts_register LIMIT 1",
+    'SELECT contract_id AS "identifier(((((((((((((((((((((((((((((((((((((((()" FROM scoped_contracts_register LIMIT 1',
+    "SELECT 'it''s ((((((((((((((((((((((((((((((((((((((((((' AS status FROM scoped_contracts_register LIMIT 1",
+    'SELECT contract_id AS "quoted""((((((((((((((((((((((((((((((((((((((" FROM scoped_contracts_register LIMIT 1',
+])
+def test_parenthesis_scan_ignores_sqlite_quoted_text_and_identifiers(sql):
+    svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
+    svc.answer("quoted parentheses")
+    assert fmt.requests
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 'unterminated FROM scoped_contracts_register",
+    'SELECT contract_id AS "unterminated FROM scoped_contracts_register',
+])
+def test_unmatched_sql_quotes_fail_during_normal_parse(sql):
+    svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
+    with pytest.raises(ValueError, match="parse failure"):
+        svc.answer("bad quote")
+    assert not fmt.requests
+
+
 @pytest.mark.parametrize("sql", [
     "SELECT COUNT(*) AS total FROM scoped_contracts_register",
     "SELECT ROUND(SUM(contract_value_inr_lakh), 2) AS total FROM scoped_contracts_register",

@@ -35,12 +35,16 @@ class AppSettings(BaseModel):
     max_login_attempts: int = Field(default=5, ge=2, le=20)
     lockout_seconds: int = Field(default=60, ge=1, le=3600)
     max_login_failure_entries: int = Field(default=1024, ge=1, le=100_000)
+    max_active_tokens: int = Field(default=4096, ge=1, le=100_000)
+    max_active_tokens_per_user: int = Field(default=8, ge=1, le=1_000)
     max_body_bytes: int = Field(default=65_536, ge=1024, le=1_048_576)
 
     @model_validator(mode="after")
     def validate_secret(self):
         if self.local_demo and (self.token_secret is None or len(self.token_secret.encode()) < 32):
             raise ValueError("LOCAL DEMO requires a token secret of at least 32 bytes")
+        if self.max_active_tokens_per_user > self.max_active_tokens:
+            raise ValueError("per-user active token maximum cannot exceed global maximum")
         return self
 
     @classmethod
@@ -67,7 +71,9 @@ class UserStore:
         self.demo_credentials = demo_credentials
         self._failures: dict[str, tuple[int, float, float]] = {}
         self._failure_lock = threading.RLock()
-        self._issued_jtis: dict[str, tuple[str, int, int]] = {}
+        self._issued_jtis: dict[str, tuple[str, int, int, int]] = {}
+        self._jti_lock = threading.RLock()
+        self._jti_sequence = 0
 
     @classmethod
     def from_seed(cls, path: Path) -> "UserStore":
@@ -123,14 +129,37 @@ class UserStore:
             role=old.role, matters=old.matters, auth_version=old.auth_version + 1,
         )
 
-    def register_jti(self, jti: str, username: str, expires_at: int, auth_version: int) -> None:
+    def _prune_expired_jtis(self, now: int) -> None:
+        self._issued_jtis = {
+            key: value for key, value in self._issued_jtis.items() if value[1] > now
+        }
+
+    def register_jti(self, jti: str, username: str, expires_at: int, auth_version: int, settings: AppSettings) -> None:
         now = int(time.time())
-        self._issued_jtis = {key: value for key, value in self._issued_jtis.items() if value[1] > now}
-        self._issued_jtis[jti] = (username, expires_at, auth_version)
+        with self._jti_lock:
+            self._prune_expired_jtis(now)
+            self._jti_sequence += 1
+            self._issued_jtis[jti] = (username, expires_at, auth_version, self._jti_sequence)
+
+            user_tokens = sorted(
+                ((key, value) for key, value in self._issued_jtis.items() if value[0] == username),
+                key=lambda item: (item[1][3], item[0]),
+            )
+            for key, _value in user_tokens[:-settings.max_active_tokens_per_user]:
+                self._issued_jtis.pop(key, None)
+
+            all_tokens = sorted(
+                self._issued_jtis.items(), key=lambda item: (item[1][3], item[0])
+            )
+            for key, _value in all_tokens[:-settings.max_active_tokens]:
+                self._issued_jtis.pop(key, None)
 
     def jti_is_current(self, jti: str, username: str, auth_version: int) -> bool:
-        value = self._issued_jtis.get(jti)
-        return value is not None and value[0] == username and value[1] > int(time.time()) and value[2] == auth_version
+        now = int(time.time())
+        with self._jti_lock:
+            self._prune_expired_jtis(now)
+            value = self._issued_jtis.get(jti)
+            return value is not None and value[0] == username and value[2] == auth_version
 
 
 def _b64encode(value: bytes) -> str:
@@ -209,8 +238,21 @@ class ChatResponse(BaseModel):
 
 
 _bearer = HTTPBearer(auto_error=False)
-_ANALYTICAL = ("how many", "count", "total", "sum", "average", "aggregate", "group by", "breakdown", "list contracts", "list cases")
-_LITIGATION = ("litigation", "case", "claim", "hearing", "forum")
+_ANALYTICAL_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"\bhow\s+many\b",
+    r"\bcount\b",
+    r"\bsum\b",
+    r"\baverage\b",
+    r"\baggregate\b",
+    r"\bbreakdown\b",
+    r"\bgroup\s+by\b",
+    r"\blist\s+(?:contracts?|cases?)\b",
+    r"\btotal\s+(?:(?:contract|claim)\s+)?(?:amount|value|exposure|contracts?|cases?|claims?|number(?:\s+of\s+(?:contracts?|cases?|claims?))?)\b",
+    r"\b(?:amount|value|exposure|number|contracts?|cases?|claims?)\s+totals?\b",
+))
+_LITIGATION_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"\blitigation\b", r"\bcases?\b", r"\bclaims?\b", r"\bhearings?\b", r"\bforums?\b",
+))
 _MATTER_ALIASES = {
     "falcon": "MTR-017",
     "harbor": "MTR-023",
@@ -299,7 +341,6 @@ class _RequestSecurityMiddleware:
 
 def _explicit_matter_targets(question: str) -> tuple[bool, frozenset[str] | None]:
     """Resolve explicit public labels without revealing whether they are real."""
-    lowered = question.lower()
     targets: set[str] = set()
     explicit = False
     for identifier in re.findall(r"\bMTR-[A-Za-z0-9_-]+\b", question, flags=re.IGNORECASE):
@@ -309,15 +350,9 @@ def _explicit_matter_targets(question: str) -> tuple[bool, frozenset[str] | None
             return True, None
         targets.add(canonical)
     for alias, matter in _MATTER_ALIASES.items():
-        if re.search(rf"\b{re.escape(alias)}\b", lowered):
+        if re.search(rf"\b(?:project|matter)\s+{re.escape(alias)}\b", question, flags=re.IGNORECASE):
             explicit = True
             targets.add(matter)
-    for project_name in re.findall(r"\bproject[\s-]+([a-z][a-z0-9_-]*)\b", lowered):
-        explicit = True
-        matter = _MATTER_ALIASES.get(project_name)
-        if matter is None:
-            return True, None
-        targets.add(matter)
     return explicit, frozenset(targets)
 
 
@@ -367,7 +402,7 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
             "nbf": now, "exp": now + config.token_ttl_seconds, "jti": jti,
             "auth_version": record.auth_version,
         }
-        store.register_jti(jti, record.username, payload["exp"], record.auth_version)
+        store.register_jti(jti, record.username, payload["exp"], record.auth_version, config)
         return {"access_token": encode_token(payload, config.token_secret.encode()), "token_type": "bearer", "expires_in": config.token_ttl_seconds}
 
     @app.get("/me")
@@ -382,11 +417,13 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
 
     @app.post("/chat", response_model=ChatResponse)
     def chat(body: ChatRequest, user: UserRecord = Depends(current_user)):
-        question_lower = body.question.lower()
-        analytical = any(marker in question_lower for marker in _ANALYTICAL)
+        analytical = any(pattern.search(body.question) for pattern in _ANALYTICAL_PATTERNS)
         context = AccessContext(username=user.username, role=user.role, matters=user.matters)
         if analytical:
-            blocked = user.role not in {"corporate_counsel", "general_counsel"} or (user.role == "corporate_counsel" and any(marker in question_lower for marker in _LITIGATION))
+            blocked = user.role not in {"corporate_counsel", "general_counsel"} or (
+                user.role == "corporate_counsel"
+                and any(pattern.search(body.question) for pattern in _LITIGATION_PATTERNS)
+            )
             if blocked:
                 return ChatResponse(answer="This analytical request is not available for your role.", sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
             if sql_service_factory is None:

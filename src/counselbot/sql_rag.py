@@ -101,13 +101,29 @@ def _validate_sql(raw: object, permitted_tables: frozenset[str]) -> str:
         raise ValueError("unsafe SQL: generated query is too long")
     # Avoid handing pathological parenthesis nesting to the parser itself.
     nesting = 0
-    for character in text:
+    quote: str | None = None
+    index = 0
+    while index < len(text):
+        character = text[index]
+        if quote is not None:
+            if character == quote:
+                if index + 1 < len(text) and text[index + 1] == quote:
+                    index += 2
+                    continue
+                quote = None
+            index += 1
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            index += 1
+            continue
         if character == "(":
             nesting += 1
             if nesting > MAX_AST_DEPTH:
                 raise ValueError("unsafe SQL: expression nesting is excessive")
         elif character == ")":
             nesting = max(0, nesting - 1)
+        index += 1
     try:
         statements = [item for item in parse(text, read="sqlite") if item is not None]
     except Exception as exc:
@@ -116,17 +132,12 @@ def _validate_sql(raw: object, permitted_tables: frozenset[str]) -> str:
         raise ValueError("unsafe SQL: exactly one SELECT is required")
     tree = statements[0]
     node_count = 0
-    predicate_count = 0
     stack: list[tuple[exp.Expression, int]] = [(tree, 1)]
     while stack:
         node, depth = stack.pop()
         node_count += 1
         if node_count > MAX_AST_NODES or depth > MAX_AST_DEPTH:
             raise ValueError("unsafe SQL: expression complexity is excessive")
-        if isinstance(node, (exp.Predicate, exp.And, exp.Or)):
-            predicate_count += 1
-            if predicate_count > MAX_PREDICATES:
-                raise ValueError("unsafe SQL: predicate complexity is excessive")
         if isinstance(node, exp.In) and len(node.expressions) > MAX_IN_ITEMS:
             raise ValueError("unsafe SQL: IN list is excessive")
         if isinstance(node, exp.Identifier) and len(node.name) > MAX_IDENTIFIER_CHARS:
@@ -138,14 +149,31 @@ def _validate_sql(raw: object, permitted_tables: frozenset[str]) -> str:
                 stack.append((value, depth + 1))
             elif isinstance(value, list):
                 stack.extend((child, depth + 1) for child in value if isinstance(child, exp.Expression))
-    if len(tree.expressions) > MAX_PROJECTIONS:
-        raise ValueError("unsafe SQL: projection count is excessive")
-    if len(list(tree.find_all(exp.Alias))) > MAX_ALIASES:
-        raise ValueError("unsafe SQL: alias count is excessive")
-    for clause_type in (exp.Group, exp.Order):
-        for clause in tree.find_all(clause_type):
-            if len(clause.expressions) > MAX_GROUP_ORDER_ITEMS:
+    for select in tree.find_all(exp.Select):
+        if len(select.expressions) > MAX_PROJECTIONS:
+            raise ValueError("unsafe SQL: projection count is excessive")
+        if sum(isinstance(expression, exp.Alias) for expression in select.expressions) > MAX_ALIASES:
+            raise ValueError("unsafe SQL: alias count is excessive")
+        for clause_name in ("group", "order"):
+            clause = select.args.get(clause_name)
+            if clause is not None and len(clause.expressions) > MAX_GROUP_ORDER_ITEMS:
                 raise ValueError("unsafe SQL: grouping or ordering is excessive")
+
+        predicate_count = 0
+        scoped_nodes = [select]
+        while scoped_nodes:
+            node = scoped_nodes.pop()
+            if node is not select and isinstance(node, exp.Select):
+                continue
+            if isinstance(node, (exp.Predicate, exp.And, exp.Or)):
+                predicate_count += 1
+                if predicate_count > MAX_PREDICATES:
+                    raise ValueError("unsafe SQL: predicate complexity is excessive")
+            for value in node.args.values():
+                if isinstance(value, exp.Expression):
+                    scoped_nodes.append(value)
+                elif isinstance(value, list):
+                    scoped_nodes.extend(child for child in value if isinstance(child, exp.Expression))
     if tree.args.get("with_") is not None or tree.find(exp.Union) is not None:
         raise ValueError("unsafe SQL: CTEs and set operations are forbidden")
     if list(tree.find_all(exp.Join)):
