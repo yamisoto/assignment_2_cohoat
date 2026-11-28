@@ -65,7 +65,7 @@ Independent-review smoke additionally proved:
 
 - Focused Phase 5 plus blocker regressions: `46 passed`.
 - Focused Phase 6 plus blocker regressions: `39 passed`.
-- Final post-fix full suite: `187 passed in 287.80s`, with no warnings.
+- Final post-fix full suite: `225 passed`, with no warnings. This includes complete SQLite quote-awareness regressions for single, double, backtick, and bracket quoting.
 - `python -m pip check`: no broken requirements.
 - `python -m compileall -q src tests`: clean.
 - `git diff --check`: clean.

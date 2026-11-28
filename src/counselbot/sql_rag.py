@@ -113,8 +113,12 @@ def _validate_sql(raw: object, permitted_tables: frozenset[str]) -> str:
                 quote = None
             index += 1
             continue
-        if character in {"'", '"'}:
+        if character in {"'", '"', "`"}:
             quote = character
+            index += 1
+            continue
+        if character == "[":
+            quote = "]"
             index += 1
             continue
         if character == "(":

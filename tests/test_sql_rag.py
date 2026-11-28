@@ -240,6 +240,8 @@ def test_nested_select_predicate_limit_cannot_be_bypassed():
     'SELECT contract_id AS "identifier(((((((((((((((((((((((((((((((((((((((()" FROM scoped_contracts_register LIMIT 1',
     "SELECT 'it''s ((((((((((((((((((((((((((((((((((((((((((' AS status FROM scoped_contracts_register LIMIT 1",
     'SELECT contract_id AS "quoted""((((((((((((((((((((((((((((((((((((((" FROM scoped_contracts_register LIMIT 1',
+    f"SELECT contract_id AS `identifier{'(' * 41}` FROM scoped_contracts_register LIMIT 1",
+    f"SELECT contract_id AS [identifier{'(' * 41}] FROM scoped_contracts_register LIMIT 1",
 ])
 def test_parenthesis_scan_ignores_sqlite_quoted_text_and_identifiers(sql):
     svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
@@ -250,6 +252,8 @@ def test_parenthesis_scan_ignores_sqlite_quoted_text_and_identifiers(sql):
 @pytest.mark.parametrize("sql", [
     "SELECT 'unterminated FROM scoped_contracts_register",
     'SELECT contract_id AS "unterminated FROM scoped_contracts_register',
+    "SELECT contract_id AS `unterminated FROM scoped_contracts_register",
+    "SELECT contract_id AS [unterminated FROM scoped_contracts_register",
 ])
 def test_unmatched_sql_quotes_fail_during_normal_parse(sql):
     svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
