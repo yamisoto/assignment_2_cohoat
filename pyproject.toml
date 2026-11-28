@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
   "pydantic==2.14.4",
+  "fastapi==0.121.3",
+  "uvicorn==0.38.0",
+  "sqlglot==28.0.0",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +26,7 @@ retrieval = [
 [project.scripts]
 counselbot-ingest = "counselbot.ingestion:main"
 counselbot-index = "counselbot.retrieval:main"
+counselbot-api = "counselbot.launcher:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/counselbot"]
@@ -31,6 +35,7 @@ packages = ["src/counselbot"]
 testpaths = ["tests"]
 addopts = "-ra"
 filterwarnings = [
+  "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning:starlette.testclient",
   "ignore:`force_full_page_ocr` is deprecated:DeprecationWarning",
   "ignore:This field is deprecated:DeprecationWarning",
   "ignore:deprecated:DeprecationWarning:docling.models.stages.ocr.rapid_ocr_model",

@@ -96,3 +96,20 @@ Phase 2 and Phase 3 cycles are appended below as implemented.
 - **GREEN — final full suite:** `.venv/bin/pytest tests -q` passed `96 passed in 373.16s`; `.venv/bin/python -m pip check` returned `No broken requirements found.` and `git diff --check` was clean.
 - **RED — complete citation grammar:** six malformed marker variants (`[ E99 ]`, `[e99]`, `[E 99]`, `[Source 99]`, `[[E99]]`, and an unmatched `[E99`) were accepted or produced the wrong failure; the focused parametrized test failed `6` cases.
 - **GREEN — complete citation grammar:** every square bracket in provider output must now belong to an exact allowed `[E<number>]` marker. The focused regression passed `6 passed`, and the complete answer suite passed `14 passed`.
+
+## Phase 5
+
+- **RED — secure SQL service:** `.venv/bin/pytest tests/test_sql_rag.py -q` failed `28` tests because `counselbot.sql_rag` did not exist.
+- **GREEN — scoped analytics:** the same suite passed `28 passed in 0.51s`. It covers count/sum/date/group/list analysis, same-role matter differences, empty matters, GC wildcard, role/table denial, source immutability, malformed provider output, result bounds, formatter minimization, and write/bypass/DoS payloads.
+- **RED→GREEN — explicit VM-step bound:** the focused column/step-limit test initially failed because a small aggregate completed before the progress callback; adaptive callback intervals now enforce even very small configured limits and the SQL suite passes `29 passed in 0.47s`.
+- **LIVE — source integrity and access differences:** source SHA-256 remained `9c320e65cbbaa7f1b48911c8479d4f9cb9788fd3a94798a83f7093779f3a1593` with 65 contract and 47 litigation rows. Scoped count/value results were Rao `62 / 21779.0`, Nair `59 / 38849.0`, empty `58 / 17849.0`, GC contracts `65 / 45249.0`, and GC litigation `47 / 39397.2`.
+
+## Phase 6
+
+- **RED — HTTP boundary:** `.venv/bin/pytest tests/test_api.py -q` failed collection with `ModuleNotFoundError: No module named 'counselbot.api'`.
+- **GREEN — endpoint and auth security:** the same suite passed `22 passed in 5.82s`, covering all five endpoints, generic login failures/lockout, identity-field rejection, SQL routing/restrictions, current-user re-resolution, collection enumeration resistance, token attacks, deletion/auth-version revocation, explicit demo mode, health secrecy/readiness, body limits, CORS absence, and loopback-only launch.
+- **RED→GREEN — signed JTI mutation:** a correctly signed replacement JTI was initially accepted (`1 failed`); issued-JTI server state now requires the exact live token ID and the complete API suite passes `22 passed in 3.52s`.
+- **RED→GREEN — security headers on early rejection:** the oversized-body regression failed with missing `X-Content-Type-Options`; all middleware exits now apply the security header set and the focused test passes.
+- **LIVE — real-index TestClient smoke:** deterministic fake answer providers plus the real 141-point index/local reranker returned HTTP 200 for health, `/me`, document chat, and SQL chat. Document chat cited the Falcon due-diligence memo; SQL chat returned 62 accessible contracts and empty sources. No network listener or cloud call was used.
+- **GREEN — integrated suite:** `.venv/bin/pytest tests -q` passed `152 passed in 305.12s` before final documentation/refinement.
+- **GREEN — final suite:** `.venv/bin/pytest tests -q` passed `153 passed in 279.08s` with no warnings after security refinements.

@@ -1,0 +1,310 @@
+"""Authenticated local-only FastAPI application factory."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
+import uuid
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .answers import NO_ACCESSIBLE_RESULTS_MESSAGE
+from .security import AccessContext, ROLE_COLLECTIONS, Role
+
+
+class AppSettings(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    local_demo: bool = False
+    token_secret: str | None = None
+    issuer: str = "counselbot-local"
+    audience: str = "counselbot-api"
+    token_ttl_seconds: int = Field(default=300, ge=30, le=900)
+    max_login_attempts: int = Field(default=5, ge=2, le=20)
+    lockout_seconds: int = Field(default=60, ge=1, le=3600)
+    max_body_bytes: int = Field(default=65_536, ge=1024, le=1_048_576)
+
+    @model_validator(mode="after")
+    def validate_secret(self):
+        if self.local_demo and (self.token_secret is None or len(self.token_secret.encode()) < 32):
+            raise ValueError("LOCAL DEMO requires a token secret of at least 32 bytes")
+        return self
+
+    @classmethod
+    def from_env(cls) -> "AppSettings":
+        return cls(
+            local_demo=os.getenv("COUNSELBOT_MODE") == "local-demo",
+            token_secret=os.getenv("COUNSELBOT_TOKEN_SECRET"),
+        )
+
+
+@dataclass(frozen=True)
+class UserRecord:
+    username: str
+    password: str
+    display_name: str
+    role: Role
+    matters: frozenset[str]
+    auth_version: int = 1
+
+
+class UserStore:
+    def __init__(self, users: dict[str, UserRecord], *, demo_credentials: bool = False):
+        self._users = users
+        self.demo_credentials = demo_credentials
+        self._failures: dict[str, tuple[int, float]] = {}
+        self._issued_jtis: dict[str, tuple[str, int, int]] = {}
+
+    @classmethod
+    def from_seed(cls, path: Path) -> "UserStore":
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        users: dict[str, UserRecord] = {}
+        for item in raw:
+            context = AccessContext(username=item["username"], role=item["role"], matters=frozenset(item["matters"]))
+            users[context.username] = UserRecord(
+                username=context.username,
+                password=item["password"],
+                display_name=item["display_name"],
+                role=context.role,
+                matters=frozenset(context.matters),
+            )
+        return cls(users, demo_credentials=True)
+
+    def get(self, username: str) -> UserRecord | None:
+        return self._users.get(username)
+
+    def authenticate(self, username: str, password: str, settings: AppSettings) -> UserRecord | None:
+        now = time.monotonic()
+        count, locked_until = self._failures.get(username, (0, 0.0))
+        record = self._users.get(username)
+        expected = record.password if record is not None else "invalid-credential-placeholder"
+        matches = hmac.compare_digest(password.encode(), expected.encode())
+        if locked_until > now:
+            return None
+        if record is None or not matches:
+            count += 1
+            self._failures[username] = (
+                count,
+                now + settings.lockout_seconds if count >= settings.max_login_attempts else 0.0,
+            )
+            return None
+        self._failures.pop(username, None)
+        return record
+
+    def delete(self, username: str) -> None:
+        self._users.pop(username, None)
+
+    def bump_auth_version(self, username: str) -> None:
+        old = self._users[username]
+        self._users[username] = UserRecord(
+            username=old.username, password=old.password, display_name=old.display_name,
+            role=old.role, matters=old.matters, auth_version=old.auth_version + 1,
+        )
+
+    def register_jti(self, jti: str, username: str, expires_at: int, auth_version: int) -> None:
+        now = int(time.time())
+        self._issued_jtis = {key: value for key, value in self._issued_jtis.items() if value[1] > now}
+        self._issued_jtis[jti] = (username, expires_at, auth_version)
+
+    def jti_is_current(self, jti: str, username: str, auth_version: int) -> bool:
+        value = self._issued_jtis.get(jti)
+        return value is not None and value[0] == username and value[1] > int(time.time()) and value[2] == auth_version
+
+
+def _b64encode(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _b64decode(value: str) -> bytes:
+    return base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+
+
+def encode_token(payload: dict[str, Any], secret: bytes, *, header: dict[str, str] | None = None) -> str:
+    encoded_header = _b64encode(json.dumps(header or {"alg": "HS256", "typ": "JWT"}, separators=(",", ":"), sort_keys=True).encode())
+    encoded_payload = _b64encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+    signing_input = f"{encoded_header}.{encoded_payload}".encode("ascii")
+    signature = _b64encode(hmac.new(secret, signing_input, hashlib.sha256).digest())
+    return f"{signing_input.decode()}.{signature}"
+
+
+_REQUIRED_CLAIMS = {"iss", "aud", "sub", "role", "matters", "iat", "nbf", "exp", "jti", "auth_version"}
+
+
+def _decode_token(token: str, settings: AppSettings) -> dict[str, Any]:
+    try:
+        encoded_header, encoded_payload, encoded_signature = token.split(".")
+        header = json.loads(_b64decode(encoded_header))
+        payload = json.loads(_b64decode(encoded_payload))
+        signature = _b64decode(encoded_signature)
+        secret = settings.token_secret.encode() if settings.token_secret else b""
+        expected = hmac.new(secret, f"{encoded_header}.{encoded_payload}".encode("ascii"), hashlib.sha256).digest()
+        now = int(time.time())
+        if header != {"alg": "HS256", "typ": "JWT"} or not hmac.compare_digest(signature, expected):
+            raise ValueError
+        if not isinstance(payload, dict) or set(payload) != _REQUIRED_CLAIMS:
+            raise ValueError
+        if payload["iss"] != settings.issuer or payload["aud"] != settings.audience:
+            raise ValueError
+        if any(isinstance(payload[key], bool) or not isinstance(payload[key], int) for key in ("iat", "nbf", "exp", "auth_version")):
+            raise ValueError
+        if payload["iat"] > now + 5 or payload["nbf"] > now or payload["exp"] <= now or payload["exp"] - payload["iat"] > settings.token_ttl_seconds:
+            raise ValueError
+        if not isinstance(payload["jti"], str) or not payload["jti"] or not isinstance(payload["sub"], str):
+            raise ValueError
+        if not isinstance(payload["role"], str) or not isinstance(payload["matters"], list) or any(not isinstance(x, str) for x in payload["matters"]):
+            raise ValueError
+        return payload
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid credentials") from exc
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    question: str = Field(min_length=1, max_length=4000)
+
+
+class APISource(BaseModel):
+    source_document: str
+    section_title: str
+    collection: str
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    sources: list[APISource]
+    retrieval_type: str
+    role: Role
+    access_status: str
+
+
+_bearer = HTTPBearer(auto_error=False)
+_ANALYTICAL = ("how many", "count", "total", "sum", "average", "aggregate", "group by", "breakdown", "list contracts", "list cases")
+_LITIGATION = ("litigation", "case", "claim", "hearing", "forum")
+
+
+def create_app(*, settings: AppSettings | None = None, user_store: UserStore | None = None, answer_service: Any | None = None, sql_service_factory: Any | None = None) -> FastAPI:
+    config = settings or AppSettings.from_env()
+    store = user_store or UserStore({}, demo_credentials=False)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if store.demo_credentials and not config.local_demo:
+            raise RuntimeError("demo credentials require explicit LOCAL DEMO mode")
+        yield
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def harden(request: Request, call_next):
+        def secured(response: Response) -> Response:
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        length = request.headers.get("content-length")
+        if length:
+            try:
+                if int(length) > config.max_body_bytes:
+                    return secured(JSONResponse(status_code=413, content={"detail": "Request too large"}))
+            except ValueError:
+                return secured(JSONResponse(status_code=400, content={"detail": "Invalid request"}))
+        return secured(await call_next(request))
+
+    def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> UserRecord:
+        if credentials is None or credentials.scheme.lower() != "bearer":
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        payload = _decode_token(credentials.credentials, config)
+        record = store.get(payload["sub"])
+        if record is None:
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        if (
+            payload["role"] != record.role
+            or payload["matters"] != sorted(record.matters)
+            or payload["auth_version"] != record.auth_version
+            or not store.jti_is_current(payload["jti"], record.username, record.auth_version)
+        ):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        return record
+
+    @app.post("/login")
+    def login(body: LoginRequest):
+        if not config.local_demo or config.token_secret is None:
+            raise HTTPException(status_code=503, detail="Service not ready")
+        record = store.authenticate(body.username, body.password, config)
+        if record is None:
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        now = int(time.time())
+        jti = uuid.uuid4().hex
+        payload = {
+            "iss": config.issuer, "aud": config.audience, "sub": record.username,
+            "role": record.role, "matters": sorted(record.matters), "iat": now,
+            "nbf": now, "exp": now + config.token_ttl_seconds, "jti": jti,
+            "auth_version": record.auth_version,
+        }
+        store.register_jti(jti, record.username, payload["exp"], record.auth_version)
+        return {"access_token": encode_token(payload, config.token_secret.encode()), "token_type": "bearer", "expires_in": config.token_ttl_seconds}
+
+    @app.get("/me")
+    def me(user: UserRecord = Depends(current_user)):
+        return {"username": user.username, "display_name": user.display_name, "role": user.role, "collections": sorted(ROLE_COLLECTIONS[user.role]), "matters": sorted(user.matters)}
+
+    @app.get("/collections/{role}")
+    def collections(role: str, user: UserRecord = Depends(current_user)):
+        if role != user.role:
+            raise HTTPException(status_code=404, detail="Not found")
+        return {"role": user.role, "collections": sorted(ROLE_COLLECTIONS[user.role])}
+
+    @app.post("/chat", response_model=ChatResponse)
+    def chat(body: ChatRequest, user: UserRecord = Depends(current_user)):
+        question_lower = body.question.lower()
+        analytical = any(marker in question_lower for marker in _ANALYTICAL)
+        context = AccessContext(username=user.username, role=user.role, matters=user.matters)
+        if analytical:
+            blocked = user.role not in {"corporate_counsel", "general_counsel"} or (user.role == "corporate_counsel" and any(marker in question_lower for marker in _LITIGATION))
+            if blocked:
+                return ChatResponse(answer="This analytical request is not available for your role.", sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
+            if sql_service_factory is None:
+                raise HTTPException(status_code=503, detail="Service not ready")
+            try:
+                answer = sql_service_factory.for_context(context).answer(body.question)
+            except PermissionError:
+                return ChatResponse(answer="This analytical request is not available for your role.", sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
+            except Exception as exc:
+                raise HTTPException(status_code=422, detail="Unable to answer this request") from exc
+            return ChatResponse(answer=answer, sources=[], retrieval_type="sql_rag", role=user.role, access_status="ok")
+        if answer_service is None:
+            raise HTTPException(status_code=503, detail="Service not ready")
+        try:
+            result = answer_service.answer(body.question, context)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="Unable to answer this request") from exc
+        status = "no_accessible_results" if result.access_status == "no_accessible_results" else "ok"
+        answer = NO_ACCESSIBLE_RESULTS_MESSAGE if status == "no_accessible_results" else result.answer
+        return ChatResponse(answer=answer, sources=[APISource(**item.model_dump()) for item in result.sources], retrieval_type="hybrid_rag", role=user.role, access_status=status)
+
+    @app.get("/health")
+    def health(response: Response):
+        ready = answer_service is not None and sql_service_factory is not None
+        if not ready:
+            response.status_code = 503
+        return {"status": "ready" if ready else "not_ready", "document_rag": answer_service is not None, "sql_rag": sql_service_factory is not None}
+
+    return app

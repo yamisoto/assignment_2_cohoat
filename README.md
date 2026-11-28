@@ -1,6 +1,6 @@
 # CounselBot
 
-Private, local implementation of assignment phases 1–4.
+Private, local implementation of assignment phases 1–6.
 
 ## Phase status
 
@@ -8,21 +8,38 @@ Private, local implementation of assignment phases 1–4.
 - Phase 2 — Docling ingestion: complete (19 documents / 141 chunks)
 - Phase 3 — Qdrant hybrid retrieval: complete (141 indexed points)
 - Phase 4 — local cross-encoder reranking and grounded answer orchestration: complete
-- Phases 5+ — intentionally not implemented
+- Phase 5 — scoped, read-only SQL RAG: complete
+- Phase 6 — authenticated loopback-only FastAPI boundary: complete
 
-All dataset content is synthetic. No data is sent to external services.
+All dataset content is synthetic. No data is sent to external services. Document generation, SQL generation, and SQL answer formatting are provider-neutral seams; no cloud or paid provider is configured by default.
 
 ## Local setup and verification
 
 ```bash
 .venv/bin/pip install -e '.[dev,ingestion,retrieval]'
 .venv/bin/pytest tests -q
+.venv/bin/python -m pip check
+.venv/bin/python -m compileall -q src tests
 .venv/bin/counselbot-ingest --dataset data/veridian_legal_dataset --output artifacts/chunks.jsonl
 .venv/bin/counselbot-index build --chunks artifacts/chunks.jsonl --index indexes/counselbot_qdrant
 .venv/bin/python scripts/evaluate_phase4.py --index indexes/counselbot_qdrant --output artifacts/phase-4-evaluation.json
 ```
 
-The shipped index CLI exposes **only** `build`. Phases 1–4 do not ship a login command, session issuer, or unauthenticated external query interface. Authentication and trusted `AccessContext` creation are deferred to the Phase 6 FastAPI server boundary. `HybridRetriever.search(query, context)` remains an internal API and requires an immutable, validated `AccessContext`; client query models continue to reject caller-supplied identity and authorization fields.
+## Secure SQL RAG
+
+`SecureSQLRAGService` is bound to a server-owned immutable `AccessContext`. It opens the source SQLite database with `mode=ro&immutable=1`, validates its schema, and copies only authorized rows and allowlisted columns into a fresh in-memory database per request. Corporate counsel receives contracts only; general counsel receives contracts and litigation. `NONE` is always visible, explicit scopes add only those matters, and `*` is accepted only for server-resolved general counsel. Other roles are rejected before generation.
+
+Pinned `sqlglot` accepts one constrained `SELECT` only. Raw/schema tables, comments, CTEs, set operations, joins, unlisted functions, multiple statements, and writes are rejected. A SQLite authorizer, progress/time bounds, and row/column limits add defense in depth. The exact assignment signature `sql_rag_chain(question: str, allowed_matters: list[str]) -> str` is available only within `bind_sql_rag_service(...)`; its role and true matter scope come from the bound server context, and the argument must match exactly.
+
+## FastAPI boundary
+
+`counselbot.api.create_app` dependency-injects document and SQL providers; neither is active by default. It exposes exactly `POST /login`, `POST /chat`, `GET /me`, `GET /collections/{role}`, and `GET /health`. `/chat` accepts only `question` and re-resolves identity from current server data on every request.
+
+Explicit demo mode requires `COUNSELBOT_MODE=local-demo` and a `COUNSELBOT_TOKEN_SECRET` of at least 32 bytes. Run `.venv/bin/counselbot-api`; its launcher accepts exact `127.0.0.1` only. The default runtime loads demo users only in this mode but leaves answer providers unconfigured, so health remains accurately `not_ready` until trusted local composition injects them. There is no CORS middleware or access logging.
+
+Tokens use exact HS256/issuer/audience/time/JTI claims and short TTL. Current role, matters, wildcard state, and auth version must exactly match server data. Login errors are generic with constant-time comparison and local lockout. Security headers, body limits, neutral no-result responses, and role-safe collection lookup are enforced.
+
+## Existing local retrieval guarantees
 
 The embedded Qdrant index uses immutable generation directories. A completed generation becomes visible only when a private temporary pointer is atomically replaced over `CURRENT`. Previous completed generations are retained so readers that resolved the old pointer before a rebuild can finish safely; only abandoned staging directories are cleaned automatically. The root and generation directories are mode `0700`; `CURRENT` and `.lock` are mode `0600`. Readers validate the pointer and reject symlinks, traversal, and wrong object types before opening Qdrant.
 
