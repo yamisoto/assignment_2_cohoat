@@ -36,6 +36,17 @@ SOURCE_SCHEMAS = {
     "litigation_cases": LITIGATION_COLUMNS + ("matter_id",),
 }
 ALLOWED_FUNCTIONS = frozenset({"COUNT", "SUM", "AVG", "MIN", "MAX", "ROUND", "COALESCE", "DATE", "STRFTIME", "LOWER", "UPPER", "LENGTH", "ABS"})
+MAX_SQL_CHARS = 16_384
+MAX_SQL_BYTES = 24_576
+MAX_AST_NODES = 500
+MAX_AST_DEPTH = 40
+MAX_IN_ITEMS = 100
+MAX_PROJECTIONS = 32
+MAX_ALIASES = 32
+MAX_GROUP_ORDER_ITEMS = 32
+MAX_PREDICATES = 100
+MAX_IDENTIFIER_CHARS = 128
+MAX_LITERAL_CHARS = 1_024
 
 
 class TableDescription(BaseModel):
@@ -83,12 +94,58 @@ def _strip_fence(value: object) -> str:
 def _validate_sql(raw: object, permitted_tables: frozenset[str]) -> str:
     text = _strip_fence(raw)
     try:
+        byte_length = len(text.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("unsafe SQL: generated query is malformed") from exc
+    if len(text) > MAX_SQL_CHARS or byte_length > MAX_SQL_BYTES:
+        raise ValueError("unsafe SQL: generated query is too long")
+    # Avoid handing pathological parenthesis nesting to the parser itself.
+    nesting = 0
+    for character in text:
+        if character == "(":
+            nesting += 1
+            if nesting > MAX_AST_DEPTH:
+                raise ValueError("unsafe SQL: expression nesting is excessive")
+        elif character == ")":
+            nesting = max(0, nesting - 1)
+    try:
         statements = [item for item in parse(text, read="sqlite") if item is not None]
     except Exception as exc:
         raise ValueError("unsafe SQL: parse failure") from exc
     if len(statements) != 1 or not isinstance(statements[0], exp.Select):
         raise ValueError("unsafe SQL: exactly one SELECT is required")
     tree = statements[0]
+    node_count = 0
+    predicate_count = 0
+    stack: list[tuple[exp.Expression, int]] = [(tree, 1)]
+    while stack:
+        node, depth = stack.pop()
+        node_count += 1
+        if node_count > MAX_AST_NODES or depth > MAX_AST_DEPTH:
+            raise ValueError("unsafe SQL: expression complexity is excessive")
+        if isinstance(node, (exp.Predicate, exp.And, exp.Or)):
+            predicate_count += 1
+            if predicate_count > MAX_PREDICATES:
+                raise ValueError("unsafe SQL: predicate complexity is excessive")
+        if isinstance(node, exp.In) and len(node.expressions) > MAX_IN_ITEMS:
+            raise ValueError("unsafe SQL: IN list is excessive")
+        if isinstance(node, exp.Identifier) and len(node.name) > MAX_IDENTIFIER_CHARS:
+            raise ValueError("unsafe SQL: identifier is too long")
+        if isinstance(node, exp.Literal) and len(str(node.this)) > MAX_LITERAL_CHARS:
+            raise ValueError("unsafe SQL: literal is too long")
+        for value in node.args.values():
+            if isinstance(value, exp.Expression):
+                stack.append((value, depth + 1))
+            elif isinstance(value, list):
+                stack.extend((child, depth + 1) for child in value if isinstance(child, exp.Expression))
+    if len(tree.expressions) > MAX_PROJECTIONS:
+        raise ValueError("unsafe SQL: projection count is excessive")
+    if len(list(tree.find_all(exp.Alias))) > MAX_ALIASES:
+        raise ValueError("unsafe SQL: alias count is excessive")
+    for clause_type in (exp.Group, exp.Order):
+        for clause in tree.find_all(clause_type):
+            if len(clause.expressions) > MAX_GROUP_ORDER_ITEMS:
+                raise ValueError("unsafe SQL: grouping or ordering is excessive")
     if tree.args.get("with_") is not None or tree.find(exp.Union) is not None:
         raise ValueError("unsafe SQL: CTEs and set operations are forbidden")
     if list(tree.find_all(exp.Join)):
@@ -129,7 +186,7 @@ def _validated_source(path: Path) -> sqlite3.Connection:
     return source
 
 
-def _create_scoped_database(path: Path, context: AccessContext) -> tuple[sqlite3.Connection, frozenset[str]]:
+def _create_scoped_database(path: Path, context: AccessContext, target_matters: frozenset[str] | None = None) -> tuple[sqlite3.Connection, frozenset[str]]:
     if "*" in context.matters and context.role != "general_counsel":
         raise PermissionError("wildcard matter access is not permitted")
     if context.role not in {"corporate_counsel", "general_counsel"}:
@@ -137,7 +194,14 @@ def _create_scoped_database(path: Path, context: AccessContext) -> tuple[sqlite3
     permitted = {"scoped_contracts_register"}
     if context.role == "general_counsel":
         permitted.add("scoped_litigation_cases")
-    matters = None if context.matters == frozenset({"*"}) else ("NONE", *sorted(context.matters))
+    if target_matters is not None:
+        if not isinstance(target_matters, frozenset) or not target_matters or not target_matters <= MATTERS:
+            raise PermissionError("invalid target matter scope")
+        if context.matters != frozenset({"*"}) and not target_matters <= context.matters:
+            raise PermissionError("target matter scope is not permitted")
+        matters: tuple[str, ...] | None = tuple(sorted(target_matters))
+    else:
+        matters = None if context.matters == frozenset({"*"}) else ("NONE", *sorted(context.matters))
     if matters is not None and any(item != "NONE" and item not in MATTERS for item in matters):
         raise PermissionError("invalid matter scope")
 
@@ -211,10 +275,10 @@ class SecureSQLRAGService:
     def allowed_matters(self) -> list[str]:
         return ["*"] if self.context.matters == frozenset({"*"}) else sorted(self.context.matters)
 
-    def answer(self, question: str) -> str:
+    def answer(self, question: str, *, target_matters: frozenset[str] | None = None) -> str:
         if not isinstance(question, str) or not question.strip():
             raise ValueError("question is required")
-        scoped, tables = _create_scoped_database(self.database_path, self.context)
+        scoped, tables = _create_scoped_database(self.database_path, self.context, target_matters)
         try:
             request = SQLGenerationRequest(
                 question=question,

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import base64
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import time
 from pathlib import Path
+from typing import get_args, get_type_hints
 
 import pytest
 from fastapi.testclient import TestClient
 
-from counselbot.api import AppSettings, UserStore, create_app
+from counselbot.api import AppSettings, ChatResponse, UserStore, create_app
 from counselbot.answers import AnswerResponse, SourceCitation
 
 SECRET = "s" * 32
@@ -23,9 +26,16 @@ class Documents:
 
 
 class SQL:
+    def __init__(self):
+        self.calls = []
+        self.bound_contexts = []
+
     def for_context(self, context):
+        parent = self
+        self.bound_contexts.append(context)
         class Bound:
-            def answer(self, question):
+            def answer(self, question, *, target_matters=None):
+                parent.calls.append((question, target_matters))
                 return f"SQL answer for {context.username}"
         return Bound()
 
@@ -37,7 +47,8 @@ def settings(**changes):
 
 
 def client(*, documents=True, sql=True, store=None, config=None):
-    app = create_app(settings=config or settings(), user_store=store or UserStore.from_seed(SEED), answer_service=Documents() if documents else None, sql_service_factory=SQL() if sql else None)
+    sql_service = SQL() if sql is True else (None if sql is False else sql)
+    app = create_app(settings=config or settings(), user_store=store or UserStore.from_seed(SEED), answer_service=Documents() if documents else None, sql_service_factory=sql_service)
     return TestClient(app)
 
 
@@ -204,3 +215,169 @@ def test_request_size_limit_and_generic_missing_auth():
         response = c.post("/login", content=b"x" * 70_000, headers={"content-type": "application/json", "content-length": "70000"})
         assert response.status_code == 413
         assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def _raw_request(app, chunks, *, content_length=None):
+    messages = [
+        {"type": "http.request", "body": chunk, "more_body": index < len(chunks) - 1}
+        for index, chunk in enumerate(chunks)
+    ]
+    receive_calls = 0
+    sent = []
+
+    async def receive():
+        nonlocal receive_calls
+        receive_calls += 1
+        if messages:
+            return messages.pop(0)
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    headers = [(b"content-type", b"application/json")]
+    if content_length is not None:
+        headers.append((b"content-length", content_length.encode()))
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+        "method": "POST", "scheme": "http", "path": "/login", "raw_path": b"/login",
+        "query_string": b"", "headers": headers, "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80), "root_path": "",
+    }
+    asyncio.run(app(scope, receive, send))
+    start = next(item for item in sent if item["type"] == "http.response.start")
+    body = b"".join(item.get("body", b"") for item in sent if item["type"] == "http.response.body")
+    return start, body, receive_calls
+
+
+@pytest.mark.parametrize(
+    ("chunks", "content_length", "expected_calls"),
+    [
+        ([b"x" * 1025], None, 1),
+        ([b"x" * 600, b"y" * 425, b"unread"], None, 2),
+        ([b"x" * 600, b"y" * 425], "10", 2),
+    ],
+)
+def test_streamed_body_limit_rejects_actual_bytes_and_stops_consuming(chunks, content_length, expected_calls):
+    app = create_app(settings=settings(max_body_bytes=1024), user_store=UserStore.from_seed(SEED), answer_service=Documents(), sql_service_factory=SQL())
+    start, body, calls = _raw_request(app, chunks, content_length=content_length)
+    assert start["status"] == 413
+    assert json.loads(body) == {"detail": "Request too large"}
+    assert calls == expected_calls
+    assert (b"x-content-type-options", b"nosniff") in start["headers"]
+
+
+def test_streamed_body_exact_limit_reaches_fastapi_without_corruption():
+    payload = json.dumps({"username": "adv.rao", "password": "demo@123"}).encode()
+    payload += b" " * (1024 - len(payload))
+    app = create_app(settings=settings(max_body_bytes=1024), user_store=UserStore.from_seed(SEED), answer_service=Documents(), sql_service_factory=SQL())
+    start, body, calls = _raw_request(app, [payload[:300], payload[300:]], content_length=None)
+    assert start["status"] == 200
+    assert json.loads(body)["token_type"] == "bearer"
+    assert calls == 2
+
+
+def test_malformed_content_length_is_rejected_with_security_headers():
+    app = create_app(settings=settings(max_body_bytes=1024), user_store=UserStore.from_seed(SEED), answer_service=Documents(), sql_service_factory=SQL())
+    start, body, calls = _raw_request(app, [b"{}"], content_length="not-an-integer")
+    assert start["status"] == 400
+    assert json.loads(body) == {"detail": "Invalid request"}
+    assert calls == 0
+    assert (b"cache-control", b"no-store") in start["headers"]
+
+
+def test_login_failure_accounting_is_atomic_under_concurrent_fastapi_requests(monkeypatch):
+    store = UserStore.from_seed(SEED)
+    config = settings(max_login_attempts=3)
+    barrier = __import__("threading").Barrier(12)
+    original_compare = __import__("hmac").compare_digest
+
+    def synchronized_compare(left, right):
+        barrier.wait()
+        return original_compare(left, right)
+
+    monkeypatch.setattr("counselbot.api.hmac.compare_digest", synchronized_compare)
+    with client(store=store, config=config) as c:
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            responses = list(pool.map(lambda _: c.post("/login", json={"username": "adv.rao", "password": "wrong"}), range(12)))
+        assert [response.status_code for response in responses] == [401] * 12
+        monkeypatch.setattr("counselbot.api.hmac.compare_digest", original_compare)
+        assert c.post("/login", json={"username": "adv.rao", "password": "demo@123"}).status_code == 401
+    assert len(store._failures) == 1
+
+
+def test_login_failure_state_is_strictly_bounded_and_expires(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr("counselbot.api.time.monotonic", lambda: now[0])
+    seeded = UserStore.from_seed(SEED)
+    store = UserStore(dict(list(seeded._users.items())[:2]))
+    config = settings(max_login_failure_entries=2, lockout_seconds=10)
+    for username in ("unknown-1", "unknown-2", "unknown-3", "adv.rao", "adv.nair"):
+        store.authenticate(username, "wrong", config)
+        assert len(store._failures) <= 2
+    now[0] = 111.0
+    assert store.authenticate("adv.rao", "demo@123", config) is not None
+    assert len(store._failures) <= 1
+
+
+def test_login_failure_maximum_cannot_be_configured_below_known_user_count():
+    store = UserStore.from_seed(SEED)
+    with pytest.raises(ValueError, match="failure entries"):
+        create_app(settings=settings(max_login_failure_entries=1), user_store=store)
+
+
+def test_security_middleware_overrides_weaker_route_headers():
+    from fastapi import Response
+
+    app = create_app(settings=settings(), user_store=UserStore.from_seed(SEED), answer_service=Documents(), sql_service_factory=SQL())
+
+    @app.get("/weak")
+    def weak():
+        return Response("ok", headers={"Cache-Control": "public", "X-Frame-Options": "SAMEORIGIN"})
+
+    with TestClient(app) as c:
+        response = c.get("/weak")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-frame-options"] == "DENY"
+
+
+@pytest.mark.parametrize("question", [
+    "How many contracts concern MTR-031?",
+    "How many contracts concern Meridian?",
+    "How many contracts concern MTR-999?",
+    "How many contracts concern Project-Aurora?",
+])
+def test_restricted_and_fabricated_analytical_matters_are_identically_neutral(question):
+    sql = SQL()
+    with client(sql=sql) as c:
+        token = login(c, "adv.rao")
+        response = c.post("/chat", headers=auth(token), json={"question": question})
+    assert response.status_code == 200
+    assert response.json() == {
+        "answer": "No accessible results were found for your question.",
+        "sources": [], "retrieval_type": "sql_rag", "role": "corporate_counsel",
+        "access_status": "no_accessible_results",
+    }
+    assert sql.calls == []
+    assert sql.bound_contexts == []
+
+
+@pytest.mark.parametrize("question", [
+    "How many contracts concern MTR-017?",
+    "How many contracts concern Falcon?",
+    "How many contracts concern Project Falcon?",
+])
+def test_permitted_explicit_matter_is_passed_as_trusted_narrow_scope(question):
+    sql = SQL()
+    with client(sql=sql) as c:
+        token = login(c, "adv.rao")
+        response = c.post("/chat", headers=auth(token), json={"question": question})
+    assert response.status_code == 200
+    assert response.json()["access_status"] == "ok"
+    assert sql.calls == [(question, frozenset({"MTR-017"}))]
+
+
+def test_chat_response_assignment_fields_are_closed_literals():
+    hints = get_type_hints(ChatResponse)
+    assert set(get_args(hints["retrieval_type"])) == {"hybrid_rag", "sql_rag"}
+    assert set(get_args(hints["access_status"])) == {"ok", "role_restricted", "no_accessible_results"}

@@ -15,6 +15,7 @@ The supplied assignment file was not present at the delegated scratch path when 
 - Corporate counsel sees only `scoped_contracts_register`; general counsel sees it plus `scoped_litigation_cases`; all other roles fail before provider generation.
 - Explicit scopes expose `NONE` plus assigned matters; empty scope exposes only `NONE`; wildcard is accepted only for general counsel.
 - `sqlglot==28.0.0` validates exactly one SELECT. Raw/system tables, writes, DDL, PRAGMA, ATTACH, comments, multi-statements, CTEs, set operations, joins/cartesian products, unknown/extension functions, and excessive subqueries are rejected.
+- Generated SQL is rejected before parsing above 16,384 characters or 24,576 UTF-8 bytes. Parsed trees are bounded to 500 nodes and depth 40, with separate limits for IN lists, projections, aliases, predicates, grouping/ordering, identifiers, and literals.
 - SQLite authorizer, query-only mode, deadline/progress interruption, row and column bounds, and per-request disposal provide defense in depth.
 - Formatter input contains only scoped result rows/columns, the question, and `Currency values are ₹ lakh; 1 crore = 100 lakh.` It receives no connection or access context.
 - The exact `sql_rag_chain(question: str, allowed_matters: list[str]) -> str` signature is preserved behind a context-bound service seam. Caller matter input must exactly match the immutable server context and cannot choose a role.
@@ -37,9 +38,10 @@ The factory exposes exactly `POST /login`, `POST /chat`, `GET /me`, `GET /collec
 - Explicit `local-demo` mode and a secret of at least 32 bytes are required for demo login. Demo credentials outside that mode abort startup.
 - Tokens use exact HS256, issuer, audience, `iat`, `nbf`, `exp`, `jti`, role, matters, and auth-version claims. Each request re-reads server data and requires exact equality.
 - Login uses server-side seed data, generic errors, constant-time compare, rate limit/lockout, short TTL, and no token/password logging.
+- Login failure accounting is synchronized across synchronous worker threads. Unknown usernames consume no counter state; known-user state expires, is pruned, and is strictly bounded by configurable `max_login_failure_entries`. Startup rejects a maximum below the finite known-user count so the cap cannot weaken lockout.
 - `/chat` forbids all fields except `question`. It uses a conservative deterministic router and returns only assignment statuses `ok`, `role_restricted`, or `no_accessible_results` and retrieval types `hybrid_rag` or `sql_rag`.
 - `/collections/{role}` only allows the authenticated current role and returns 404 for all other strings.
-- No CORS middleware exists. Request-size and security-header middleware is active. `/health` reports only readiness booleans and no paths, secrets, users, or matters.
+- No CORS middleware exists. The ASGI receive boundary counts actual streamed bytes regardless of `Content-Length`, stops at the first over-limit chunk, and replays accepted chunks unchanged to FastAPI. Security headers cover normal, malformed-length, and oversized responses. `/health` reports only readiness booleans and no paths, secrets, users, or matters.
 - Launcher tests prove only exact `127.0.0.1` is accepted; `0.0.0.0`, `::`, `localhost`, and LAN addresses are rejected. Uvicorn access logging is disabled.
 
 TestClient smoke with deterministic fake providers and the real 141-point index/local reranker returned:
@@ -51,11 +53,18 @@ TestClient smoke with deterministic fake providers and the real 141-point index/
 
 The smoke's text generators were deterministic local fakes; retrieval and reranking used the real local index and model. The default runtime intentionally has no answer adapters, so health returns HTTP 503 `not_ready` until trusted local composition injects them.
 
+Independent-review smoke additionally proved:
+
+- Explicit allowed Falcon analytics return 4 rows (only `MTR-017`, excluding `NONE`) rather than the former 62-row broad scope.
+- Restricted Meridian and fabricated Project-Aurora analytics return the exact same neutral message, empty sources, `sql_rag`, and `no_accessible_results`, without constructing or calling the SQL provider.
+- Known IDs and aliases (`MTR-017`/Falcon, `MTR-023`/Harbor, `MTR-031`/Meridian, `MTR-044`/NovaGen) resolve server-side; unknown `MTR-*` and explicit `Project-*` labels fail neutrally. GC wildcard remains able to target any known matter.
+- `ChatResponse` assignment fields are closed `Literal` types: retrieval is `hybrid_rag|sql_rag`; access is `ok|role_restricted|no_accessible_results`.
+
 ## Verification commands
 
-- Focused Phase 5: `29 passed`.
-- Focused Phase 6: `22 passed`.
-- Full suite: `153 passed in 279.08s`, with no warnings.
+- Focused Phase 5 plus blocker regressions: `46 passed`.
+- Focused Phase 6 plus blocker regressions: `39 passed`.
+- Final post-fix full suite: `187 passed in 287.80s`, with no warnings.
 - `python -m pip check`: no broken requirements.
 - `python -m compileall -q src tests`: clean.
 - `git diff --check`: clean.

@@ -172,3 +172,74 @@ def test_source_db_hash_and_counts_never_change():
     assert hashlib.sha256(DB.read_bytes()).hexdigest() == before
     conn = sqlite3.connect(f"file:{DB}?mode=ro&immutable=1", uri=True)
     assert tuple(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("contracts_register", "litigation_cases")) == counts
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT contract_id FROM scoped_contracts_register WHERE contract_id IN (" + ",".join(repr(str(i)) for i in range(300)) + ")",
+    "SELECT " + ",".join(f"contract_id AS c{i}" for i in range(200)) + " FROM scoped_contracts_register",
+    "SELECT contract_id FROM scoped_contracts_register WHERE " + " OR ".join("status='Active'" for _ in range(300)),
+    "SELECT " + ",".join(f"contract_id AS p{i}" for i in range(2000)) + " FROM scoped_contracts_register",
+    "SELECT contract_id FROM scoped_contracts_register WHERE " + " OR ".join("status='Active'" for _ in range(1000)),
+    "SELECT contract_id FROM scoped_contracts_register WHERE " + "(" * 80 + "status='Active'" + ")" * 80,
+    "SELECT status FROM scoped_contracts_register GROUP BY " + ",".join("status" for _ in range(40)),
+    "SELECT contract_id FROM scoped_contracts_register ORDER BY " + ",".join("contract_id" for _ in range(40)),
+    "SELECT contract_id AS " + "x" * 300 + " FROM scoped_contracts_register",
+    "SELECT contract_id FROM scoped_contracts_register WHERE status='" + "x" * 3000 + "'",
+])
+def test_generated_sql_complexity_limits_reject_adversarial_ast(sql):
+    svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
+    with pytest.raises(ValueError, match="unsafe SQL"):
+        svc.answer("question")
+    assert not fmt.requests
+
+
+def test_generated_sql_length_is_rejected_before_parser(monkeypatch):
+    from counselbot import sql_rag
+
+    called = False
+    def parse_must_not_run(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError
+    monkeypatch.setattr(sql_rag, "parse", parse_must_not_run)
+    with pytest.raises(ValueError, match="unsafe SQL"):
+        sql_rag._validate_sql("SELECT '" + "x" * 25_000 + "'", frozenset({"scoped_contracts_register"}))
+    assert called is False
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT COUNT(*) AS total FROM scoped_contracts_register",
+    "SELECT ROUND(SUM(contract_value_inr_lakh), 2) AS total FROM scoped_contracts_register",
+    "SELECT status, COUNT(*) AS total FROM scoped_contracts_register GROUP BY status ORDER BY status",
+    "SELECT contract_id, expiry_date FROM scoped_contracts_register WHERE status = 'Active' ORDER BY expiry_date LIMIT 5",
+])
+def test_four_normal_analytical_query_shapes_remain_supported(sql):
+    svc, _, fmt = service(AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})), sql)
+    svc.answer("normal analysis")
+    assert fmt.requests
+
+
+def test_explicit_trusted_target_scope_excludes_none_rows():
+    context = AccessContext(username="rao", role="corporate_counsel", matters=frozenset({"MTR-017"}))
+    svc, _, fmt = service(context, "SELECT COUNT(*) AS total FROM scoped_contracts_register")
+    svc.answer("Count Falcon contracts", target_matters=frozenset({"MTR-017"}))
+    expected = sqlite3.connect(f"file:{DB}?mode=ro&immutable=1", uri=True).execute(
+        "SELECT COUNT(*) FROM contracts_register WHERE matter_id = ?", ("MTR-017",)
+    ).fetchone()
+    assert fmt.requests[0].rows == (expected,)
+
+
+def test_target_scope_must_be_subset_of_server_context_and_gc_wildcard_allows_known_target():
+    svc, gen, _ = service(
+        AccessContext(username="rao", role="corporate_counsel", matters=frozenset({"MTR-017"})),
+        "SELECT COUNT(*) FROM scoped_contracts_register",
+    )
+    with pytest.raises(PermissionError):
+        svc.answer("Count Meridian", target_matters=frozenset({"MTR-031"}))
+    assert not gen.requests
+    gc, _, fmt = service(
+        AccessContext(username="gc", role="general_counsel", matters=frozenset({"*"})),
+        "SELECT COUNT(*) FROM scoped_contracts_register",
+    )
+    gc.answer("Count NovaGen", target_matters=frozenset({"MTR-044"}))
+    assert fmt.requests

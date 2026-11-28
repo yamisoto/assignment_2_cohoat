@@ -7,14 +7,16 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -32,6 +34,7 @@ class AppSettings(BaseModel):
     token_ttl_seconds: int = Field(default=300, ge=30, le=900)
     max_login_attempts: int = Field(default=5, ge=2, le=20)
     lockout_seconds: int = Field(default=60, ge=1, le=3600)
+    max_login_failure_entries: int = Field(default=1024, ge=1, le=100_000)
     max_body_bytes: int = Field(default=65_536, ge=1024, le=1_048_576)
 
     @model_validator(mode="after")
@@ -62,7 +65,8 @@ class UserStore:
     def __init__(self, users: dict[str, UserRecord], *, demo_credentials: bool = False):
         self._users = users
         self.demo_credentials = demo_credentials
-        self._failures: dict[str, tuple[int, float]] = {}
+        self._failures: dict[str, tuple[int, float, float]] = {}
+        self._failure_lock = threading.RLock()
         self._issued_jtis: dict[str, tuple[str, int, int]] = {}
 
     @classmethod
@@ -85,21 +89,29 @@ class UserStore:
 
     def authenticate(self, username: str, password: str, settings: AppSettings) -> UserRecord | None:
         now = time.monotonic()
-        count, locked_until = self._failures.get(username, (0, 0.0))
         record = self._users.get(username)
         expected = record.password if record is not None else "invalid-credential-placeholder"
         matches = hmac.compare_digest(password.encode(), expected.encode())
-        if locked_until > now:
-            return None
-        if record is None or not matches:
-            count += 1
-            self._failures[username] = (
-                count,
-                now + settings.lockout_seconds if count >= settings.max_login_attempts else 0.0,
-            )
-            return None
-        self._failures.pop(username, None)
-        return record
+        with self._failure_lock:
+            self._failures = {
+                key: value for key, value in self._failures.items() if value[2] > now
+            }
+            count, locked_until, _expires_at = self._failures.get(username, (0, 0.0, 0.0))
+            if locked_until > now:
+                return None
+            if record is None or not matches:
+                # Unknown names are compared in constant time but never consume state.
+                if record is not None:
+                    count += 1
+                    if username in self._failures or len(self._failures) < settings.max_login_failure_entries:
+                        self._failures[username] = (
+                            count,
+                            now + settings.lockout_seconds if count >= settings.max_login_attempts else 0.0,
+                            now + settings.lockout_seconds,
+                        )
+                return None
+            self._failures.pop(username, None)
+            return record
 
     def delete(self, username: str) -> None:
         self._users.pop(username, None)
@@ -126,7 +138,10 @@ def _b64encode(value: bytes) -> str:
 
 
 def _b64decode(value: str) -> bytes:
-    return base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+    decoded = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+    if _b64encode(decoded) != value:
+        raise ValueError("non-canonical base64url")
+    return decoded
 
 
 def encode_token(payload: dict[str, Any], secret: bytes, *, header: dict[str, str] | None = None) -> str:
@@ -188,19 +203,129 @@ class APISource(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     sources: list[APISource]
-    retrieval_type: str
+    retrieval_type: Literal["hybrid_rag", "sql_rag"]
     role: Role
-    access_status: str
+    access_status: Literal["ok", "role_restricted", "no_accessible_results"]
 
 
 _bearer = HTTPBearer(auto_error=False)
 _ANALYTICAL = ("how many", "count", "total", "sum", "average", "aggregate", "group by", "breakdown", "list contracts", "list cases")
 _LITIGATION = ("litigation", "case", "claim", "hearing", "forum")
+_MATTER_ALIASES = {
+    "falcon": "MTR-017",
+    "harbor": "MTR-023",
+    "meridian": "MTR-031",
+    "novagen": "MTR-044",
+}
+_KNOWN_MATTERS = frozenset(_MATTER_ALIASES.values())
+
+
+_SECURITY_HEADERS = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"cache-control", b"no-store"),
+)
+
+
+class _RequestSecurityMiddleware:
+    """Enforce body bytes at the ASGI receive boundary and harden responses."""
+
+    def __init__(self, app, *, max_body_bytes: int):
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        content_lengths = [value for name, value in scope.get("headers", ()) if name.lower() == b"content-length"]
+        invalid_length = False
+        declared_length = None
+        if content_lengths:
+            try:
+                if len(content_lengths) != 1:
+                    raise ValueError
+                declared_length = int(content_lengths[0].decode("ascii"))
+                if declared_length < 0:
+                    raise ValueError
+            except (ValueError, UnicodeError):
+                invalid_length = True
+
+        async def secure_send(message):
+            if message["type"] == "http.response.start":
+                secured_names = {name for name, _value in _SECURITY_HEADERS}
+                headers = [
+                    (name, value)
+                    for name, value in message.get("headers", ())
+                    if name.lower() not in secured_names
+                ]
+                headers.extend(_SECURITY_HEADERS)
+                message = {**message, "headers": headers}
+            await send(message)
+
+        async def reject(status: int, detail: str):
+            await JSONResponse(status_code=status, content={"detail": detail})(scope, receive, secure_send)
+
+        if invalid_length:
+            await reject(400, "Invalid request")
+            return
+        if declared_length is not None and declared_length > self.max_body_bytes:
+            await reject(413, "Request too large")
+            return
+
+        consumed = 0
+        buffered = []
+        while True:
+            message = await receive()
+            buffered.append(message)
+            if message["type"] != "http.request":
+                break
+            consumed += len(message.get("body", b""))
+            if consumed > self.max_body_bytes:
+                await reject(413, "Request too large")
+                return
+            if not message.get("more_body", False):
+                break
+
+        async def replay_receive():
+            if buffered:
+                return buffered.pop(0)
+            return {"type": "http.disconnect"}
+
+        await self.app(scope, replay_receive, secure_send)
+
+
+def _explicit_matter_targets(question: str) -> tuple[bool, frozenset[str] | None]:
+    """Resolve explicit public labels without revealing whether they are real."""
+    lowered = question.lower()
+    targets: set[str] = set()
+    explicit = False
+    for identifier in re.findall(r"\bMTR-[A-Za-z0-9_-]+\b", question, flags=re.IGNORECASE):
+        explicit = True
+        canonical = identifier.upper()
+        if canonical not in _KNOWN_MATTERS:
+            return True, None
+        targets.add(canonical)
+    for alias, matter in _MATTER_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", lowered):
+            explicit = True
+            targets.add(matter)
+    for project_name in re.findall(r"\bproject[\s-]+([a-z][a-z0-9_-]*)\b", lowered):
+        explicit = True
+        matter = _MATTER_ALIASES.get(project_name)
+        if matter is None:
+            return True, None
+        targets.add(matter)
+    return explicit, frozenset(targets)
 
 
 def create_app(*, settings: AppSettings | None = None, user_store: UserStore | None = None, answer_service: Any | None = None, sql_service_factory: Any | None = None) -> FastAPI:
     config = settings or AppSettings.from_env()
     store = user_store or UserStore({}, demo_credentials=False)
+    if config.max_login_failure_entries < len(store._users):
+        raise ValueError("maximum login failure entries must cover all known users")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -209,24 +334,7 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
         yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-
-    @app.middleware("http")
-    async def harden(request: Request, call_next):
-        def secured(response: Response) -> Response:
-            response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["X-Frame-Options"] = "DENY"
-            response.headers["Referrer-Policy"] = "no-referrer"
-            response.headers["Cache-Control"] = "no-store"
-            return response
-
-        length = request.headers.get("content-length")
-        if length:
-            try:
-                if int(length) > config.max_body_bytes:
-                    return secured(JSONResponse(status_code=413, content={"detail": "Request too large"}))
-            except ValueError:
-                return secured(JSONResponse(status_code=400, content={"detail": "Invalid request"}))
-        return secured(await call_next(request))
+    app.add_middleware(_RequestSecurityMiddleware, max_body_bytes=config.max_body_bytes)
 
     def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> UserRecord:
         if credentials is None or credentials.scheme.lower() != "bearer":
@@ -283,8 +391,17 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
                 return ChatResponse(answer="This analytical request is not available for your role.", sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
             if sql_service_factory is None:
                 raise HTTPException(status_code=503, detail="Service not ready")
+            explicit_matter, target_matters = _explicit_matter_targets(body.question)
+            accessible = target_matters is not None and (
+                context.matters == frozenset({"*"}) or target_matters <= context.matters
+            )
+            if explicit_matter and (not target_matters or not accessible):
+                return ChatResponse(answer=NO_ACCESSIBLE_RESULTS_MESSAGE, sources=[], retrieval_type="sql_rag", role=user.role, access_status="no_accessible_results")
             try:
-                answer = sql_service_factory.for_context(context).answer(body.question)
+                answer = sql_service_factory.for_context(context).answer(
+                    body.question,
+                    target_matters=target_matters if explicit_matter else None,
+                )
             except PermissionError:
                 return ChatResponse(answer="This analytical request is not available for your role.", sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
             except Exception as exc:
