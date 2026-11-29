@@ -1,0 +1,49 @@
+# CounselBot architecture and trust boundaries
+
+## Scope
+
+CounselBot is a non-production, loopback-only demonstration over entirely synthetic legal data. The provider-neutral core stays fail-closed when no providers are injected. Phase 8 adds a separate, explicit `local-extractive` composition; it does not enable cloud generation or change the accepted authorization rules.
+
+## Data flow
+
+```text
+Browser (untrusted)
+  | same-origin requests; HttpOnly session cookie
+  v
+Next.js BFF :3000 (127.0.0.1 only)
+  | fixed backend origin; bearer token never returned to browser JS
+  v
+FastAPI :8000 (127.0.0.1 only)
+  |-- server-owned user record -> role + matter AccessContext
+  |-- document route
+  |     -> identical dense/sparse authorization filters
+  |     -> embedded Qdrant generation (141 synthetic chunks)
+  |     -> post-retrieval authorization validation
+  |     -> local FastEmbed cross-encoder
+  |     -> deterministic top-evidence excerpt + exact [E1]
+  |-- analytical route
+        -> narrow deterministic intent grammar
+        -> per-request authorized in-memory SQLite copy
+        -> constrained SQL validator + SQLite authorizer/bounds
+        -> deterministic row formatter
+```
+
+No browser-provided role, matter, collection, table, column, SQL, token, backend URL, or provider endpoint is trusted. Identity is recovered from a short-lived signed token and rechecked against the current server-owned user record on every request.
+
+## Trust boundaries
+
+1. **Browser to BFF:** Host, Origin, method, body bytes, JSON shape, and usernames are untrusted. The BFF accepts an allowlisted demo username only, inserts the demo password server-side, fixes the upstream route/origin, and stores tokens in an HttpOnly, SameSite=Strict cookie.
+2. **BFF to FastAPI:** The bearer token is untrusted until exact header, signature, claim set, issuer, audience, lifetime, JTI, auth version, role, and matter checks pass. Request bodies are bounded at the ASGI receive boundary.
+3. **Identity to retrieval:** `AccessContext` is immutable and server-resolved. Dense and sparse branches receive the same Qdrant filter. Payloads are validated and authorization is checked again before reranking.
+4. **Evidence to answer:** Retrieved text is untrusted data. The accepted `AnswerService` delimiters and escapes evidence, and rejects absent, mismatched, malformed, or invented citations. The local provider can only excerpt the first authorized evidence record.
+5. **Question to SQL:** The local grammar selects from fixed templates only. The accepted SQL service still parses and validates generated SQL, exposes only scoped copies and allowlisted columns, installs a SQLite authorizer, and applies AST, time, VM-step, row, and column bounds.
+6. **Files to release:** The builder reads an explicit allowlist and rejects symlinks/special files and unexpected secret-looking names. The verifier audits the ZIP before extraction, validates every manifest hash and the database hash, then extracts with private permissions under `$TMPDIR` (configured as `/opt/data/cache/scratch`).
+
+## Runtime composition
+
+- `counselbot.runtime:app`: provider-neutral core; not ready without injected providers.
+- `counselbot.demo_runtime:app`: explicit local demo; import requires `COUNSELBOT_MODE=local-demo` and a token secret of at least 32 bytes.
+- `counselbot-api`: exact `127.0.0.1` Uvicorn launcher for the explicit demo composition.
+- `scripts/run_local_demo.sh`: starts API and production Next.js frontend on loopback and stops both through a trap.
+
+Embedded Qdrant starts no network listener. FastEmbed model execution and the extractive/analytical providers are local. `HF_HUB_OFFLINE=1` is set by the launch script so the demonstrated runtime does not attempt a model download.

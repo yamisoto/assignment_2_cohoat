@@ -8,7 +8,7 @@ import uvicorn
 def launch(host: str = "127.0.0.1", port: int = 8000) -> None:
     if host != "127.0.0.1":
         raise ValueError("CounselBot must bind exactly to 127.0.0.1")
-    uvicorn.run("counselbot.runtime:app", host=host, port=port, access_log=False)
+    uvicorn.run("counselbot.demo_runtime:app", host=host, port=port, access_log=False)
 
 
 def main() -> None:

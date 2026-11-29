@@ -1,6 +1,6 @@
 # CounselBot
 
-Private, local implementation of assignment phases 1–7.
+Private, local implementation of assignment phases 1–8.
 
 ## Phase status
 
@@ -11,8 +11,9 @@ Private, local implementation of assignment phases 1–7.
 - Phase 5 — scoped, read-only SQL RAG: complete
 - Phase 6 — authenticated loopback-only FastAPI boundary: complete
 - Phase 7 — secure loopback-only Next.js legal workbench and BFF: complete
+- Phase 8 — explicit local demo, adversarial traceability, and deterministic submission: complete
 
-All dataset content is synthetic. No data is sent to external services. Document generation, SQL generation, and SQL answer formatting are provider-neutral seams; no cloud or paid provider is configured by default.
+All dataset content is synthetic. No data is sent to external services. The secure core keeps document generation, SQL generation, and SQL formatting as provider-neutral seams and remains not-ready by default. Phase 8 adds a separate explicit local composition with no cloud or paid provider: a deterministic top-evidence excerpt and a narrow allowlisted analytical grammar. This is a non-production demonstration, not legal advice.
 
 ## Local setup and verification
 
@@ -36,7 +37,7 @@ Pinned `sqlglot` accepts one constrained `SELECT` only. Raw/schema tables, comme
 
 `counselbot.api.create_app` dependency-injects document and SQL providers; neither is active by default. It exposes exactly `POST /login`, `POST /chat`, `GET /me`, `GET /collections/{role}`, and `GET /health`. `/chat` accepts only `question` and re-resolves identity from current server data on every request.
 
-Explicit demo mode requires `COUNSELBOT_MODE=local-demo` and a `COUNSELBOT_TOKEN_SECRET` of at least 32 bytes. Run `.venv/bin/counselbot-api`; its launcher accepts exact `127.0.0.1` only. The default runtime loads demo users only in this mode but leaves answer providers unconfigured, so health remains accurately `not_ready` until trusted local composition injects them. There is no CORS middleware or access logging.
+Explicit demo mode requires `COUNSELBOT_MODE=local-demo` and a `COUNSELBOT_TOKEN_SECRET` of at least 32 bytes. Run `.venv/bin/counselbot-api`; its launcher accepts exact `127.0.0.1` only and loads `counselbot.demo_runtime`. The separate `counselbot.runtime` provider-neutral core remains accurately `not_ready`. There is no CORS middleware or access logging.
 
 Tokens use exact HS256/issuer/audience/time/JTI claims and short TTL. Current role, matters, wildcard state, and auth version must exactly match server data. Login errors are generic with constant-time comparison and local lockout. Security headers, body limits, neutral no-result responses, and role-safe collection lookup are enforced.
 
@@ -44,18 +45,15 @@ Tokens use exact HS256/issuer/audience/time/JTI claims and short TTL. Current ro
 
 The `frontend/` Next.js app is a local legal workbench. Eight one-click demo cards send only an allowlisted username to the same-origin BFF. The BFF inserts `COUNSELBOT_DEMO_PASSWORD` (default `demo@123`) only when `COUNSELBOT_LOCAL_DEMO=true`, calls only the exact loopback HTTP origin in `COUNSELBOT_API_ORIGIN` (default `http://127.0.0.1:8000`), and stores the backend token only in an HttpOnly, SameSite=Strict session cookie. The browser receives role, collections, and matters from `/me`; there are no authority selectors or browser credential stores.
 
-Start the accepted API composition first, then run the production frontend locally:
+Build the frontend once, then launch both exact-loopback services with one command:
 
 ```bash
-cd frontend
-npm ci
-npm test
-npm run lint
-npm run build
-COUNSELBOT_LOCAL_DEMO=true COUNSELBOT_API_ORIGIN=http://127.0.0.1:8000 npm start
+cd frontend && npm ci && npm test && npm run lint && npm run build && cd ..
+export COUNSELBOT_TOKEN_SECRET='replace-with-at-least-32-random-local-bytes'
+./scripts/run_local_demo.sh
 ```
 
-`npm start` binds exact `127.0.0.1` and disables Next telemetry. Set `COUNSELBOT_DEMO_PASSWORD` when the backend demo password differs from the seeded local default. Do not enable local demo mode outside this loopback-only demonstration. See `docs/phase-7-verification.md` for the verified commands, live fixture smoke, and limitations.
+The script sets explicit local-demo/offline mode, starts the API at `127.0.0.1:8000` and Next.js at `127.0.0.1:3000`, and stops both on exit. Set `COUNSELBOT_DEMO_PASSWORD` when the seeded local default differs. See `docs/demo-guide.md`; do not enable demo mode outside this loopback-only demonstration.
 
 ## Existing local retrieval guarantees
 
@@ -63,6 +61,15 @@ The embedded Qdrant index uses immutable generation directories. A completed gen
 
 Dense and sparse model files are downloaded once, then inference is local. Embedded Qdrant starts no server and binds no network interface.
 
-Phase 4 uses the pinned local FastEmbed cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2` (`fastembed==0.9.1`) to rerank ten authorized RRF candidates to three final chunks. The provider-neutral answer service sends only those final chunks as explicitly delimited, untrusted evidence and validates every returned citation against that exact set. No cloud or paid generation provider is configured; tests use deterministic fakes, and provider activation is pending explicit approval.
+Phase 4 uses the pinned local FastEmbed cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2` (`fastembed==0.9.1`) to rerank ten authorized RRF candidates to three final chunks. The provider-neutral answer service sends only those final chunks as explicitly delimited, untrusted evidence and validates every returned citation against that exact set. Phase 8's explicitly composed provider returns a concise excerpt from the highest-ranked permitted evidence with exact `[E1]` and labels it `Local extractive demo`; it does not pretend to be an LLM.
+
+## Deterministic submission
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/build_submission.py
+PYTHONPATH=src .venv/bin/python scripts/verify_submission.py dist/CounselBot-Phase8-Submission.zip
+```
+
+The builder uses an explicit allowlist, fixed ZIP metadata, and writes `SUBMISSION-MANIFEST.json` with each file's size/SHA256 and the SQLite database hash. The verifier audits paths, types, duplicates, case collisions, sizes, compression ratios, manifest hashes, and exclusions before private extraction under `$TMPDIR`. See `docs/architecture.md`, `docs/security-model.md`, `docs/requirements-traceability.md`, `docs/final-verification.md`, and `docs/submission-checklist.md`.
 
 The evaluation script is deliberately evaluation-only. It embeds five fixed trusted contexts and does not expose role, matter, username, or session selectors as a production authorization boundary. Its default JSON report is private (`0600`) under the ignored `artifacts/` directory.

@@ -1,6 +1,7 @@
 import json
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 from counselbot.evaluation import EVALUATION_CASES, evaluate_cases, write_private_report
@@ -100,7 +101,7 @@ def test_evaluate_cases_compares_rrf_and_reranked_order():
 def test_evaluation_only_cli_is_available():
     root = Path(__file__).resolve().parents[1]
     result = subprocess.run(
-        [str(root / ".venv/bin/python"), str(root / "scripts/evaluate_phase4.py"), "--help"],
+        [sys.executable, str(root / "scripts/evaluate_phase4.py"), "--help"],
         cwd=root,
         text=True,
         capture_output=True,
