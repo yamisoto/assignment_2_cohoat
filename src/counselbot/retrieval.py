@@ -38,6 +38,10 @@ ALL_MATTERS = ["NONE", "MTR-017", "MTR-023", "MTR-031", "MTR-044"]
 GENERATION_PATTERN = re.compile(r"generation-[0-9a-f]{32}")
 
 
+class ModelCacheUnavailable(RuntimeError):
+    """Required local inference model files are absent or unusable."""
+
+
 class SearchResult(BaseModel):
     model_config = ConfigDict(frozen=True)
     id: int | str
@@ -108,6 +112,22 @@ class HybridRetriever:
         self.dense_model = dense_model
         self.sparse_model = sparse_model
         self.reranker = reranker
+        self.closed = False
+
+    def is_ready(self) -> bool:
+        return (
+            not self.closed
+            and self.dense_model is not None
+            and self.sparse_model is not None
+            and self.reranker is not None
+            and self.client.collection_exists(self.collection_name) is True
+        )
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        self.client.close()
 
     def search(
         self,
@@ -247,16 +267,29 @@ class HybridRetriever:
         )
 
 
-def load_models() -> tuple[Any, Any]:
+def load_models(*, local_files_only: bool = False) -> tuple[Any, Any]:
     from fastembed import SparseTextEmbedding, TextEmbedding
 
-    return TextEmbedding(model_name=DENSE_MODEL), SparseTextEmbedding(model_name=SPARSE_MODEL)
+    try:
+        return (
+            TextEmbedding(model_name=DENSE_MODEL, local_files_only=local_files_only),
+            SparseTextEmbedding(model_name=SPARSE_MODEL, local_files_only=local_files_only),
+        )
+    except Exception as exc:
+        if local_files_only:
+            raise ModelCacheUnavailable("cached dense or sparse model is unavailable") from exc
+        raise
 
 
-def load_reranker() -> Any:
+def load_reranker(*, local_files_only: bool = False) -> Any:
     from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-    return TextCrossEncoder(model_name=RERANK_MODEL)
+    try:
+        return TextCrossEncoder(model_name=RERANK_MODEL, local_files_only=local_files_only)
+    except Exception as exc:
+        if local_files_only:
+            raise ModelCacheUnavailable("cached reranker model is unavailable") from exc
+        raise
 
 
 def _canonical_chunk_payload(payload: object) -> dict[str, Any]:
@@ -554,10 +587,10 @@ def build_index(
     }
 
 
-def open_retriever(index_path: Path, collection_name: str = "counselbot_legal") -> HybridRetriever:
+def open_retriever(index_path: Path, collection_name: str = "counselbot_legal", *, local_files_only: bool = False) -> HybridRetriever:
     generation = _resolve_current_generation(index_path)
-    dense, sparse = load_models()
-    reranker = load_reranker()
+    dense, sparse = load_models(local_files_only=local_files_only)
+    reranker = load_reranker(local_files_only=local_files_only)
     client = QdrantClient(path=str(generation))
     return HybridRetriever(client, collection_name, dense, sparse, reranker)
 

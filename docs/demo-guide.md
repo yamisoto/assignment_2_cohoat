@@ -6,7 +6,7 @@ CounselBot is a non-production demonstration using synthetic data only. Phase 8 
 
 ## Prerequisites and launch
 
-Python dependencies and FastEmbed models must already be installed/cached, and the frontend must be built once:
+Python dependencies and all three FastEmbed inference models (dense, sparse, reranker) must already be installed/cached, and the frontend must be built once. Acquiring models or rebuilding the index is a separate setup operation that may use the network; the runtime below is network-free with the included index and completed cache:
 
 ```bash
 .venv/bin/pip install -e '.[dev,ingestion,retrieval]'
@@ -15,7 +15,13 @@ export COUNSELBOT_TOKEN_SECRET='replace-with-a-local-random-secret-at-least-32-b
 ./scripts/run_local_demo.sh
 ```
 
-Open `http://127.0.0.1:3000`. Both processes bind exact loopback. Stop with Ctrl-C; the script traps exit and stops both. For separate terminals, use the same environment and run `.venv/bin/counselbot-api`, then `cd frontend && npm start`.
+Open `http://127.0.0.1:3000`. Both processes bind exact loopback. Stop with Ctrl-C; the script terminates both process groups and verifies naturally through released listeners. It builds separate scrubbed environments: the API receives the token secret but not the demo password; Next/BFF receives the demo password but not the token secret or ambient provider/session credentials. Direct Python composition also forces `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and FastEmbed local-only loading before model construction. Missing cache fails clearly without a download attempt.
+
+To audit the running listener descendants on Linux without printing secret values:
+
+```bash
+.venv/bin/python scripts/probe_local_demo_env.py
+```
 
 All cards use the local synthetic password `demo@123` through the server-side BFF; the password and backend bearer token are never exposed to browser JavaScript.
 

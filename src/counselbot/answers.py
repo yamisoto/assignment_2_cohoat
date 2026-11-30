@@ -99,6 +99,16 @@ class AnswerService:
         self.candidate_limit = candidate_limit
         self.top_n = top_n
 
+    def is_ready(self) -> bool:
+        retriever_probe = getattr(self.retriever, "is_ready", None)
+        provider_probe = getattr(self.provider, "is_ready", None)
+        return (
+            callable(retriever_probe)
+            and retriever_probe() is True
+            and callable(provider_probe)
+            and provider_probe() is True
+        )
+
     def answer(self, question: str, context: AccessContext) -> AnswerResponse:
         results = self.retriever.search(
             question,

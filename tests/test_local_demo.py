@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
-from counselbot.answers import GenerationEvidence, GenerationRequest
-from counselbot.api import AppSettings
+from counselbot.answers import AnswerService, GenerationEvidence, GenerationRequest
+from counselbot.api import AppSettings, UserStore, create_app
 from counselbot.local_demo import (
     LocalAnalyticalFormatter,
     LocalAnalyticalGenerator,
@@ -15,6 +16,7 @@ from counselbot.local_demo import (
 )
 from counselbot.security import AccessContext
 from counselbot.sql_rag import SQLFormatRequest, SQLGenerationRequest, TableDescription
+from counselbot.sql_rag import SQLServiceFactory
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = "phase-eight-local-demo-secret-32-bytes"
@@ -122,7 +124,7 @@ def test_real_embedded_index_answer_source_sql_count_and_neutral_wall(monkeypatc
         forbidden = client.post("/chat", headers=headers, json={"question": "How many contracts concern MTR-031?"})
         assert restricted.json()["access_status"] == "role_restricted"
         assert fabricated.json() == forbidden.json()
-    app.state.local_demo_retriever.client.close()
+    assert app.state.local_demo_retriever.closed
 
 
 def test_composition_uses_only_embedded_local_components(monkeypatch):
@@ -131,21 +133,113 @@ def test_composition_uses_only_embedded_local_components(monkeypatch):
     opened = {}
 
     class Retriever:
-        client = type("Client", (), {"close": lambda self: None})()
+        closed = False
+        def is_ready(self):
+            return True
+        def close(self):
+            self.closed = True
         def search(self, *args, **kwargs):
             return ()
 
-    def fake_open(path):
+    def fake_open(path, *, local_files_only=False):
         opened["path"] = path
+        opened["local_files_only"] = local_files_only
         return Retriever()
 
     monkeypatch.setattr("counselbot.local_demo.open_retriever", fake_open)
     app = create_local_demo_app(ROOT)
     assert opened["path"] == ROOT / "indexes/counselbot_qdrant"
+    assert opened["local_files_only"] is True
+    assert __import__("os").environ["HF_HUB_OFFLINE"] == "1"
+    assert __import__("os").environ["TRANSFORMERS_OFFLINE"] == "1"
     assert type(app.state.local_demo_answer_service.provider).__name__ == "LocalExtractiveProvider"
     assert type(app.state.local_demo_sql_factory.generator).__name__ == "LocalAnalyticalGenerator"
     assert app.state.local_demo_mode == "local-extractive"
     assert not any(name.startswith(("openai", "anthropic", "boto")) for name in vars(app.state))
+
+
+@pytest.mark.parametrize("kind", ["missing", "wrong_schema"])
+def test_sql_factory_readiness_rejects_unusable_database(tmp_path, kind):
+    database = tmp_path / "bad.db"
+    if kind == "wrong_schema":
+        connection = sqlite3.connect(database)
+        connection.execute("CREATE TABLE wrong (id INTEGER)")
+        connection.close()
+    factory = SQLServiceFactory(database, LocalAnalyticalGenerator(), LocalAnalyticalFormatter())
+    assert factory.is_ready() is False
+
+
+def test_sql_factory_readiness_rejects_unreadable_database(monkeypatch):
+    factory = SQLServiceFactory(
+        ROOT / "data/veridian_legal_dataset/veridian_legal.db",
+        LocalAnalyticalGenerator(), LocalAnalyticalFormatter(),
+    )
+    monkeypatch.setattr(
+        "counselbot.sql_rag.sqlite3.connect",
+        lambda *args, **kwargs: (_ for _ in ()).throw(sqlite3.OperationalError("unreadable")),
+    )
+    assert factory.is_ready() is False
+
+
+@pytest.mark.parametrize(("retriever_ready", "provider_ready"), [(False, True), (True, False)])
+def test_health_rejects_closed_retriever_or_unavailable_provider(retriever_ready, provider_ready):
+    class Retriever:
+        def is_ready(self):
+            return retriever_ready
+
+    class Provider(LocalExtractiveProvider):
+        def is_ready(self):
+            return provider_ready
+
+    sql = SQLServiceFactory(
+        ROOT / "data/veridian_legal_dataset/veridian_legal.db",
+        LocalAnalyticalGenerator(), LocalAnalyticalFormatter(),
+    )
+    app = create_app(
+        settings=AppSettings(local_demo=True, token_secret=SECRET),
+        user_store=UserStore.from_seed(ROOT / "data/veridian_legal_dataset/users_seed.json"),
+        answer_service=AnswerService(Retriever(), Provider()), sql_service_factory=sql,
+    )
+    with TestClient(app) as client:
+        response = client.get("/health")
+    assert response.status_code == 503
+    assert response.json()["document_rag"] is False
+
+
+def test_composition_failure_closes_partially_allocated_retriever_once(monkeypatch):
+    monkeypatch.setenv("COUNSELBOT_MODE", "local-demo")
+    monkeypatch.setenv("COUNSELBOT_TOKEN_SECRET", SECRET)
+    calls = []
+
+    class Retriever:
+        def is_ready(self):
+            return True
+
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr("counselbot.local_demo.open_retriever", lambda *a, **k: Retriever())
+    monkeypatch.setattr("counselbot.local_demo.UserStore.from_seed", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("seed failed")))
+    with pytest.raises(RuntimeError, match="seed failed"):
+        create_local_demo_app(ROOT)
+    assert calls == ["close"]
+
+
+def test_direct_python_composition_is_network_denied_and_missing_cache_is_clear(monkeypatch, tmp_path):
+    monkeypatch.setenv("COUNSELBOT_MODE", "local-demo")
+    monkeypatch.setenv("COUNSELBOT_TOKEN_SECRET", SECRET)
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", str(tmp_path / "empty-cache"))
+    attempts = []
+
+    def denied(*args, **kwargs):
+        attempts.append((args, kwargs))
+        raise AssertionError("network attempted")
+
+    monkeypatch.setattr("socket.create_connection", denied)
+    monkeypatch.setattr("requests.sessions.Session.request", denied)
+    with pytest.raises(RuntimeError, match="cached local inference models are unavailable"):
+        create_local_demo_app(ROOT)
+    assert attempts == []
 
 
 def test_launcher_targets_demo_runtime_on_exact_loopback(monkeypatch):

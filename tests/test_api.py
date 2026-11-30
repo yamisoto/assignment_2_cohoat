@@ -20,6 +20,9 @@ SEED = Path("data/veridian_legal_dataset/users_seed.json")
 
 
 class Documents:
+    def is_ready(self):
+        return True
+
     def answer(self, question, context):
         if "missing" in question:
             return AnswerResponse(answer="No accessible results were found for your question.", sources=(), role=context.role, access_status="no_accessible_results")
@@ -30,6 +33,9 @@ class SQL:
     def __init__(self):
         self.calls = []
         self.bound_contexts = []
+
+    def is_ready(self):
+        return True
 
     def for_context(self, context):
         parent = self
@@ -49,7 +55,8 @@ def settings(**changes):
 
 def client(*, documents=True, sql=True, store=None, config=None):
     sql_service = SQL() if sql is True else (None if sql is False else sql)
-    app = create_app(settings=config or settings(), user_store=store or UserStore.from_seed(SEED), answer_service=Documents() if documents else None, sql_service_factory=sql_service)
+    document_service = Documents() if documents is True else (None if documents is False else documents)
+    app = create_app(settings=config or settings(), user_store=store or UserStore.from_seed(SEED), answer_service=document_service, sql_service_factory=sql_service)
     return TestClient(app)
 
 
@@ -197,6 +204,46 @@ def test_unconfigured_health_is_not_ready_and_reveals_no_paths_or_names():
         body = response.text
         assert body == '{"status":"not_ready","document_rag":false,"sql_rag":false}'
         assert "MTR-" not in body and "/opt/" not in body and SECRET not in body
+
+
+@pytest.mark.parametrize("failing", [False, RuntimeError("provider unavailable")])
+def test_health_fails_closed_for_explicitly_unready_or_raising_dependency(failing):
+    class UnreadyDocuments(Documents):
+        def is_ready(self):
+            if isinstance(failing, Exception):
+                raise failing
+            return failing
+
+    with client(documents=UnreadyDocuments()) as c:
+        response = c.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready", "document_rag": False, "sql_rag": True}
+
+
+def test_non_none_dependencies_without_readiness_contract_are_not_ready():
+    with client(documents=object(), sql=object()) as c:
+        response = c.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready", "document_rag": False, "sql_rag": False}
+
+
+def test_owned_resources_close_once_after_real_lifespan_and_not_before():
+    class CloseSpy:
+        def __init__(self):
+            self.calls = 0
+
+        def close(self):
+            self.calls += 1
+
+    owned = CloseSpy()
+    app = create_app(
+        settings=settings(), user_store=UserStore.from_seed(SEED),
+        answer_service=Documents(), sql_service_factory=SQL(), owned_resources=(owned,),
+    )
+    with TestClient(app) as c:
+        assert c.get("/health").status_code == 200
+        assert owned.calls == 0
+    assert owned.calls == 1
 
 
 def test_loopback_launcher_rejects_non_loopback_hosts(monkeypatch):

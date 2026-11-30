@@ -14,7 +14,7 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse
@@ -238,6 +238,22 @@ class ChatResponse(BaseModel):
 
 
 _bearer = HTTPBearer(auto_error=False)
+
+
+@runtime_checkable
+class ReadinessProbe(Protocol):
+    """Explicit fail-closed health contract for injected services."""
+
+    def is_ready(self) -> bool: ...
+
+
+def _is_ready(service: Any | None) -> bool:
+    if service is None or not isinstance(service, ReadinessProbe):
+        return False
+    try:
+        return service.is_ready() is True
+    except Exception:
+        return False
 _ANALYTICAL_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r"\bhow\s+many\b",
     r"\bcount\b",
@@ -356,7 +372,7 @@ def _explicit_matter_targets(question: str) -> tuple[bool, frozenset[str] | None
     return explicit, frozenset(targets)
 
 
-def create_app(*, settings: AppSettings | None = None, user_store: UserStore | None = None, answer_service: Any | None = None, sql_service_factory: Any | None = None) -> FastAPI:
+def create_app(*, settings: AppSettings | None = None, user_store: UserStore | None = None, answer_service: Any | None = None, sql_service_factory: Any | None = None, owned_resources: tuple[Any, ...] = ()) -> FastAPI:
     config = settings or AppSettings.from_env()
     store = user_store or UserStore({}, demo_credentials=False)
     if config.max_login_failure_entries < len(store._users):
@@ -364,9 +380,19 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if store.demo_credentials and not config.local_demo:
-            raise RuntimeError("demo credentials require explicit LOCAL DEMO mode")
-        yield
+        try:
+            if store.demo_credentials and not config.local_demo:
+                raise RuntimeError("demo credentials require explicit LOCAL DEMO mode")
+            yield
+        finally:
+            closed: set[int] = set()
+            for resource in reversed(owned_resources):
+                if id(resource) in closed:
+                    continue
+                closed.add(id(resource))
+                close = getattr(resource, "close", None)
+                if callable(close):
+                    close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(_RequestSecurityMiddleware, max_body_bytes=config.max_body_bytes)
@@ -456,9 +482,11 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
 
     @app.get("/health")
     def health(response: Response):
-        ready = answer_service is not None and sql_service_factory is not None
+        document_ready = _is_ready(answer_service)
+        sql_ready = _is_ready(sql_service_factory)
+        ready = document_ready and sql_ready
         if not ready:
             response.status_code = 503
-        return {"status": "ready" if ready else "not_ready", "document_rag": answer_service is not None, "sql_rag": sql_service_factory is not None}
+        return {"status": "ready" if ready else "not_ready", "document_rag": document_ready, "sql_rag": sql_ready}
 
     return app

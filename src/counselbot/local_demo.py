@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+import os
 from pathlib import Path
 
 from .answers import AnswerService, GeneratedAnswer, GenerationRequest
 from .api import AppSettings, UserStore, create_app
-from .retrieval import open_retriever
+from .retrieval import ModelCacheUnavailable, open_retriever
 from .sql_rag import SQLFormatRequest, SQLGenerationRequest, SQLServiceFactory
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -23,6 +24,9 @@ class LocalExtractiveProvider:
 
     def __init__(self, *, max_chars: int = 320):
         self.max_chars = max_chars
+
+    def is_ready(self) -> bool:
+        return True
 
     def generate(self, request: GenerationRequest) -> GeneratedAnswer:
         if not request.evidence:
@@ -141,20 +145,39 @@ def create_local_demo_app(project_root: Path | None = None):
     settings = AppSettings.from_env()
     if not settings.local_demo:
         raise RuntimeError("explicit local-demo mode is required")
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
     root = Path(project_root or Path(__file__).resolve().parents[2]).resolve()
-    retriever = open_retriever(root / "indexes/counselbot_qdrant")
-    answer_service = AnswerService(retriever, LocalExtractiveProvider())
-    sql_factory = SQLServiceFactory(
-        root / "data/veridian_legal_dataset/veridian_legal.db",
-        LocalAnalyticalGenerator(),
-        LocalAnalyticalFormatter(),
-    )
-    app = create_app(
-        settings=settings,
-        user_store=UserStore.from_seed(root / "data/veridian_legal_dataset/users_seed.json"),
-        answer_service=answer_service,
-        sql_service_factory=sql_factory,
-    )
+    retriever = None
+    try:
+        try:
+            retriever = open_retriever(
+                root / "indexes/counselbot_qdrant", local_files_only=True
+            )
+        except ModelCacheUnavailable as exc:
+            raise RuntimeError(
+                "cached local inference models are unavailable; acquire dense, sparse, "
+                "and reranker models separately before offline demo startup"
+            ) from exc
+        answer_service = AnswerService(retriever, LocalExtractiveProvider())
+        sql_factory = SQLServiceFactory(
+            root / "data/veridian_legal_dataset/veridian_legal.db",
+            LocalAnalyticalGenerator(),
+            LocalAnalyticalFormatter(),
+        )
+        if not answer_service.is_ready() or not sql_factory.is_ready():
+            raise RuntimeError("local demo services failed startup readiness validation")
+        app = create_app(
+            settings=settings,
+            user_store=UserStore.from_seed(root / "data/veridian_legal_dataset/users_seed.json"),
+            answer_service=answer_service,
+            sql_service_factory=sql_factory,
+            owned_resources=(retriever,),
+        )
+    except Exception:
+        if retriever is not None:
+            retriever.close()
+        raise
     app.state.local_demo_mode = "local-extractive"
     app.state.local_demo_retriever = retriever
     app.state.local_demo_answer_service = answer_service

@@ -35,7 +35,7 @@ Pinned `sqlglot` accepts one constrained `SELECT` only. Raw/schema tables, comme
 
 ## FastAPI boundary
 
-`counselbot.api.create_app` dependency-injects document and SQL providers; neither is active by default. It exposes exactly `POST /login`, `POST /chat`, `GET /me`, `GET /collections/{role}`, and `GET /health`. `/chat` accepts only `question` and re-resolves identity from current server data on every request.
+`counselbot.api.create_app` dependency-injects document and SQL providers; neither is active by default. Readiness requires an explicit `is_ready() -> True` contract from both dependencies, treats probe exceptions as unavailable, and returns HTTP 503 otherwise. It exposes exactly `POST /login`, `POST /chat`, `GET /me`, `GET /collections/{role}`, and `GET /health`. `/chat` accepts only `question` and re-resolves identity from current server data on every request.
 
 Explicit demo mode requires `COUNSELBOT_MODE=local-demo` and a `COUNSELBOT_TOKEN_SECRET` of at least 32 bytes. Run `.venv/bin/counselbot-api`; its launcher accepts exact `127.0.0.1` only and loads `counselbot.demo_runtime`. The separate `counselbot.runtime` provider-neutral core remains accurately `not_ready`. There is no CORS middleware or access logging.
 
@@ -53,13 +53,13 @@ export COUNSELBOT_TOKEN_SECRET='replace-with-at-least-32-random-local-bytes'
 ./scripts/run_local_demo.sh
 ```
 
-The script sets explicit local-demo/offline mode, starts the API at `127.0.0.1:8000` and Next.js at `127.0.0.1:3000`, and stops both on exit. Set `COUNSELBOT_DEMO_PASSWORD` when the seeded local default differs. See `docs/demo-guide.md`; do not enable demo mode outside this loopback-only demonstration.
+The script starts the API at `127.0.0.1:8000` and Next.js at `127.0.0.1:3000` in separate process groups and stops both on exit. Each child receives a scrubbed allowlisted environment: only the API receives `COUNSELBOT_TOKEN_SECRET`, and only Next/BFF receives `COUNSELBOT_DEMO_PASSWORD`. Direct Python composition independently forces Hugging Face/Transformers offline mode and FastEmbed `local_files_only`; it does not rely on this shell wrapper for network denial. See `docs/demo-guide.md`; do not enable demo mode outside this loopback-only demonstration.
 
 ## Existing local retrieval guarantees
 
 The embedded Qdrant index uses immutable generation directories. A completed generation becomes visible only when a private temporary pointer is atomically replaced over `CURRENT`. Previous completed generations are retained so readers that resolved the old pointer before a rebuild can finish safely; only abandoned staging directories are cleaned automatically. The root and generation directories are mode `0700`; `CURRENT` and `.lock` are mode `0600`. Readers validate the pointer and reject symlinks, traversal, and wrong object types before opening Qdrant.
 
-Dense and sparse model files are downloaded once, then inference is local. Embedded Qdrant starts no server and binds no network interface.
+The included Qdrant index and already-cached dense, sparse, and reranker inference models make runtime demo requests network-free. Missing or corrupt model cache entries fail startup before any download attempt. Fresh ingestion/indexing and deliberate model acquisition are separate setup operations and may require network access. Embedded Qdrant starts no server and binds no network interface.
 
 Phase 4 uses the pinned local FastEmbed cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2` (`fastembed==0.9.1`) to rerank ten authorized RRF candidates to three final chunks. The provider-neutral answer service sends only those final chunks as explicitly delimited, untrusted evidence and validates every returned citation against that exact set. Phase 8's explicitly composed provider returns a concise excerpt from the highest-ranked permitted evidence with exact `[E1]` and labels it `Local extractive demo`; it does not pretend to be an LLM.
 

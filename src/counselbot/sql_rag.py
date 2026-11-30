@@ -289,6 +289,17 @@ class SQLServiceFactory:
     def for_context(self, context: AccessContext) -> "SecureSQLRAGService":
         return SecureSQLRAGService(self.database_path, context, self.generator, self.formatter)
 
+    def is_ready(self) -> bool:
+        try:
+            source = _validated_source(self.database_path)
+        except Exception:
+            return False
+        source.close()
+        return all(
+            callable(getattr(component, method, None))
+            for component, method in ((self.generator, "generate_sql"), (self.formatter, "format_answer"))
+        )
+
 
 class SecureSQLRAGService:
     """A service bound to one immutable server-resolved access context."""

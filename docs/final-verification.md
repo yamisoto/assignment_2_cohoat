@@ -6,7 +6,7 @@ Verification scope: Phase 8 candidate based on accepted Phase 7 commit `bfee2821
 
 | Gate | Result |
 |---|---|
-| Backend full suite | `242 passed` |
+| Backend full suite | `255 passed` |
 | Python dependency consistency | `pip check`: `No broken requirements found.` |
 | Python byte compilation | `python -m compileall -q src tests scripts`: pass |
 | Frontend suite | 4 files, `24 passed` |
@@ -18,7 +18,7 @@ Verification scope: Phase 8 candidate based on accepted Phase 7 commit `bfee2821
 | SQLite SHA256 | `9c320e65cbbaa7f1b48911c8479d4f9cb9788fd3a94798a83f7093779f3a1593` |
 | Whitespace/diff gate | `git diff --check`: pass |
 
-Combined automated behavior count is 266 tests (242 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
+Combined automated behavior count is 279 tests (255 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
 
 ## Live loopback demo
 
@@ -34,15 +34,15 @@ Executed browser flow at 1440×900:
 6. Resized to 390×844; document width equaled viewport width (390), with no horizontal overflow.
 7. Logged out to the profile screen. Console/unhandled-error capture remained empty.
 
-Direct API probes also verified ready health, role restriction for corporate-counsel litigation analytics, and the neutral response for fabricated `MTR-999`. Both services were stopped and `/proc/net/tcp*` showed no listeners on ports 3000/8000 afterward.
+Direct API probes also verified ready health, role restriction for corporate-counsel litigation analytics, and the neutral response for fabricated `MTR-999`. A live `/proc/<pid>/environ` names-only probe inspected the actual API listener and Next server descendant: the API had `COUNSELBOT_TOKEN_SECRET` but no `COUNSELBOT_DEMO_PASSWORD`; Next had the password but no token secret; neither inherited provider/session secrets. `/proc/<pid>/cmdline` and logs contained neither secret. Both process groups were terminated, reaped, and `/proc/net/tcp*` showed no listeners on ports 3000/8000 afterward.
 
 ## Deterministic package and clean extraction
 
-The builder was run twice over the same committed tree and produced byte-identical archives. The final archive contains 108 payload files; the static verifier validated every size/SHA256 plus the SQLite database hash and extracted privately under `/opt/data/cache/scratch`.
+The builder was run twice over the same committed tree and produced byte-identical archives. The final archive contains 110 payload files; the static verifier validated every size/SHA256 plus the SQLite database hash and extracted privately under `/opt/data/cache/scratch`.
 
 From that clean extraction, without copying `.venv` or `node_modules` into the ZIP:
 
-- Backend: `PYTHONPATH=<extracted>/src` with the existing isolated interpreter, `242 passed`; compileall passed.
+- Backend: `PYTHONPATH=<extracted>/src` with the existing isolated interpreter, `255 passed`; compileall passed.
 - Frontend: fresh `npm ci` installed 438 packages; `24 passed`; lint passed; production build passed; audit found 0 vulnerabilities.
 - Extracted production BFF/API: login → `/me` → document chat with `[E1]` and source → SQL chat `Count: 62.` → logout all returned HTTP 200.
 - Session cookie attributes observed: `Path=/`, `Max-Age=300`, `Secure`, `HttpOnly`, `SameSite=strict`.
@@ -59,5 +59,5 @@ The archive verifier statically rejects absolute paths, drive paths, `..`, backs
 - Synthetic dataset and seeded plaintext demo credentials only; not production authentication or legal advice.
 - The local extractive provider quotes one highest-ranked permitted passage and does not perform multi-document legal reasoning.
 - The local SQL grammar supports narrow allowlisted counts and safe aggregates only; unsupported questions fail generically.
-- Cached FastEmbed models are required and intentionally excluded from the archive; offline runtime fails rather than downloading.
+- The included index plus required cached dense/sparse/reranker inference models makes runtime requests network-free. Model caches are intentionally excluded; direct Python composition fails before any network attempt when cache entries are missing. Fresh ingestion/indexing and deliberate model acquisition are separate setup operations.
 - Loopback does not isolate the app from other processes running under the same local OS account.

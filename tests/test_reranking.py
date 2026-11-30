@@ -48,8 +48,8 @@ def test_load_reranker_uses_pinned_small_fastembed_model(monkeypatch):
     calls = []
 
     class FakeTextCrossEncoder:
-        def __init__(self, *, model_name):
-            calls.append(model_name)
+        def __init__(self, *, model_name, local_files_only=False):
+            calls.append((model_name, local_files_only))
 
     import fastembed.rerank.cross_encoder as cross_encoder
 
@@ -59,7 +59,7 @@ def test_load_reranker_uses_pinned_small_fastembed_model(monkeypatch):
 
     assert isinstance(loaded, FakeTextCrossEncoder)
     assert RERANK_MODEL == "Xenova/ms-marco-MiniLM-L-6-v2"
-    assert calls == [RERANK_MODEL]
+    assert calls == [(RERANK_MODEL, False)]
 
 
 def payload(chunk_id, section_title, text):

@@ -19,18 +19,22 @@ Protected assets are synthetic legal documents, scoped analytical rows, server-r
 | BFF SSRF / Host / Origin / URL tricks | Exact loopback HTTP origin; URL parser validation; fixed upstream paths; Host and Origin enforcement; no caller-supplied target | frontend security/routes tests |
 | XSS and token theft | React text rendering, contract validation, no raw HTML, HttpOnly/SameSite=Strict/Path cookies, no browser token storage | frontend UI/security tests |
 | Local network exposure | API and frontend launchers bind exact `127.0.0.1`; non-loopback API hosts rejected; no CORS | launcher/API tests and live listener verification |
+| False readiness / dead dependencies | Explicit readiness protocol; exceptions fail closed; exact SQLite schema/read-only probe; retriever/client/provider state probe | API/local-demo readiness regressions and live HTTP 503/200 checks |
+| Resource leaks on shutdown/startup failure | Explicit ownership tuple; FastAPI lifespan closes owned resources once; composition failure closes partial allocation; generic injection remains caller-owned | close-spy and real `TestClient` lifespan regressions |
+| Runtime model download | Python composition sets both offline flags before model construction and passes FastEmbed `local_files_only=True`; missing cache fails startup clearly | socket/HTTP-denial missing-cache regression |
+| Cross-process secret inheritance | Launcher builds separate scrubbed child environments and process groups; API alone receives token secret; BFF alone receives demo password | `tests/test_runtime_security.py`, `scripts/probe_local_demo_env.py`, live `/proc/<pid>/environ` verification |
 | Release traversal, symlink, collision, bomb, tamper | Explicit allowlist; fixed ZIP metadata; static pre-extraction audit; duplicate/case/path/type/ratio/size checks; per-file and DB SHA256 | `tests/test_submission.py` and clean-extraction gate |
 
 ## Fail-closed behavior
 
-The provider-neutral app reports `503 not_ready`. Demo users cannot be loaded outside explicit local-demo mode. Unsupported local analytical questions produce the existing generic `422` API response. Unauthorized analytical roles are rejected before generation. Malformed retrieval payloads, reranker scores, provider outputs, SQL, manifests, and archives are rejected rather than repaired.
+The provider-neutral app reports `503 not_ready`. A non-`None` object is never sufficient: both document and SQL dependencies must implement the readiness contract and return exactly `True`; missing methods, false values, exceptions, unavailable/closed retrieval, and missing/unreadable/wrong-schema SQLite all fail closed. Demo users cannot be loaded outside explicit local-demo mode. Unsupported local analytical questions produce the existing generic `422` API response. Unauthorized analytical roles are rejected before generation. Malformed retrieval payloads, reranker scores, provider outputs, SQL, manifests, and archives are rejected rather than repaired.
 
 ## Residual risks and limitations
 
 - This is not production software. Seeded plaintext demo passwords, in-memory token/lockout state, and a single process are unsuitable for production.
 - The deterministic extractive provider does not synthesize, reason across passages, or guarantee a semantically complete legal answer. It returns a concise excerpt from the highest-ranked permitted evidence and labels itself as local extractive demo mode.
 - The SQL intent grammar is deliberately narrow: safe counts and grouped/single aggregates for allowlisted assignment concepts. It is not natural-language SQL generation.
-- Local FastEmbed model files must already be cached; offline launch fails rather than downloading. The archive includes the index, not model caches.
+- The included index and required cached FastEmbed dense/sparse/reranker files provide a network-free runtime demo. Model caches are intentionally excluded from the archive; missing cache fails startup. Fresh ingestion/indexing and model acquisition are separate operations and can require network access.
 - Loopback services can be reached by other local processes and potentially by browser-based localhost attacks; BFF Host/Origin checks and authentication reduce but do not eliminate same-host risk.
 - Synthetic content, evaluation cases, and small sample sizes do not establish legal accuracy, fairness, production security, or performance.
 - Dependency audit findings, if any, must be interpreted against actual reachable code; this project does not claim zero future vulnerabilities.

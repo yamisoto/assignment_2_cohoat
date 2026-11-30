@@ -36,14 +36,15 @@ No browser-provided role, matter, collection, table, column, SQL, token, backend
 2. **BFF to FastAPI:** The bearer token is untrusted until exact header, signature, claim set, issuer, audience, lifetime, JTI, auth version, role, and matter checks pass. Request bodies are bounded at the ASGI receive boundary.
 3. **Identity to retrieval:** `AccessContext` is immutable and server-resolved. Dense and sparse branches receive the same Qdrant filter. Payloads are validated and authorization is checked again before reranking.
 4. **Evidence to answer:** Retrieved text is untrusted data. The accepted `AnswerService` delimiters and escapes evidence, and rejects absent, mismatched, malformed, or invented citations. The local provider can only excerpt the first authorized evidence record.
-5. **Question to SQL:** The local grammar selects from fixed templates only. The accepted SQL service still parses and validates generated SQL, exposes only scoped copies and allowlisted columns, installs a SQLite authorizer, and applies AST, time, VM-step, row, and column bounds.
-6. **Files to release:** The builder reads an explicit allowlist and rejects symlinks/special files and unexpected secret-looking names. The verifier audits the ZIP before extraction, validates every manifest hash and the database hash, then extracts with private permissions under `$TMPDIR` (configured as `/opt/data/cache/scratch`).
+5. **Question to SQL:** The local grammar selects from fixed templates only. The accepted SQL service still parses and validates generated SQL, exposes only scoped copies and allowlisted columns, installs a SQLite authorizer, and applies AST, time, VM-step, row, and column bounds. Readiness opens the source read-only and validates the exact schema.
+6. **Application lifecycle:** Only explicitly owned resources are registered with the FastAPI lifespan. Local composition owns the embedded retriever/Qdrant client, closes it once at normal shutdown, and closes partial allocation on composition failure. Generic injected resources remain caller-owned.
+7. **Files to release:** The builder reads an explicit allowlist and rejects symlinks/special files and unexpected secret-looking names. The verifier audits the ZIP before extraction, validates every manifest hash and the database hash, then extracts with private permissions under `$TMPDIR` (configured as `/opt/data/cache/scratch`).
 
 ## Runtime composition
 
 - `counselbot.runtime:app`: provider-neutral core; not ready without injected providers.
 - `counselbot.demo_runtime:app`: explicit local demo; import requires `COUNSELBOT_MODE=local-demo` and a token secret of at least 32 bytes.
 - `counselbot-api`: exact `127.0.0.1` Uvicorn launcher for the explicit demo composition.
-- `scripts/run_local_demo.sh`: starts API and production Next.js frontend on loopback and stops both through a trap.
+- `scripts/run_local_demo.sh`: starts API and production Next.js frontend on loopback in separate process groups, gives each a scrubbed allowlisted environment, isolates the token secret to the API and demo password to the BFF, and stops both through a trap.
 
-Embedded Qdrant starts no network listener. FastEmbed model execution and the extractive/analytical providers are local. `HF_HUB_OFFLINE=1` is set by the launch script so the demonstrated runtime does not attempt a model download.
+Embedded Qdrant starts no network listener. Before model construction, executable Python composition sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`, and passes FastEmbed `local_files_only=True` for the dense, sparse, and reranker models. Missing cache entries fail startup without a network attempt. The included index plus required cached inference models make runtime requests network-free; fresh ingestion/indexing or deliberate model acquisition is a separate setup path.
