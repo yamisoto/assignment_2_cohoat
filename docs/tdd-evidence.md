@@ -146,8 +146,12 @@ Phase 2 and Phase 3 cycles are appended below as implemented.
 - **RED→GREEN — strict media type:** a `text/plain` login body parsed as JSON. The BFF now requires exact `application/json` in addition to declared and streamed 8 KiB limits and exact object schemas.
 - **RED→GREEN — empty access context:** the rendered empty-matters state was neutral, but an empty collections list left a blank region. The focused UI regression now passes with explicit `No accessible collections` and `No assigned matters` states.
 - **GREEN — final frontend suite:** `npm test` passed `23 tests` across four files with no warnings; `npm run lint`, TypeScript during `npm run build`, and the optimized Next.js production build passed. `npm audit --omit=dev` and full `npm audit` both reported `0 vulnerabilities`.
-- **LIVE — production BFF and browser:** a real `next start` listener on exact `127.0.0.1:13000` called a deterministic fixture on exact `127.0.0.1:18080`. HTTP and browser smokes completed login → `/me` → exact-question `/chat` → logout. The browser displayed API-supplied role, collections, matter, retrieval/access badges, answer, document, section, and collection; `document.cookie` remained empty before and after logout. `/proc/net/tcp` showed loopback-only listeners and no listeners after both servers stopped.
+- **LIVE — production BFF and browser:** a real `next start` listener on exact `127.0.0.1:13000` called a deterministic fixture on exact `127.0.0.1:18080`. HTTP and browser smokes completed login → `/me` → exact-question `/chat` → logout. The browser displayed API-supplied role, collections, matter, retrieval/access badges, answer, document, section, and collection; `document.cookie` remained empty before and after logout. `/proc/net/tcp` showed loopback-only listeners and no listeners after both processes were stopped.
 - **GREEN — repository regression:** the accepted backend remained `225 passed`; pip check, compileall, and `git diff --check` passed. The database SHA-256 remained `9c320e65cbbaa7f1b48911c8479d4f9cb9788fd3a94798a83f7093779f3a1593`.
+
+## Phase 8
+
+- **RED — startup signal race:** the launcher installed traps and cleanup after spawning children; adversarial SIGTERM during the startup window left orphan listeners. **GREEN:** traps and cleanup are installed before any child is created; pre-assigned empty PID variables skip missing children. Focused startup-signal race test passes `4 passed` across 50 adversarial SIGTERM/SIGINT attempts plus real launcher tree isolation.
 
 ## Phase 7 fail-closed review correction
 

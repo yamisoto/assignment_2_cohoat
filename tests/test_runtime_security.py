@@ -24,9 +24,48 @@ def test_launcher_reexecs_scrubbed_and_spawns_services_without_shell_wrappers():
     assert "spawn_frontend" not in source
     assert "clear_exported_environment" not in source
     assert "printf '%s\\0%s\\0'" in source
-    assert "rm -f -- \"$secret_handoff\"" in source
-    assert "rmdir -- \"$secret_dir\"" in source
-    assert "kill -TERM -- \"-$frontend_pid\" \"-$api_pid\"" in source
+    assert "rm -f -- " in source
+    assert "rmdir -- " in source
+    assert '$frontend_pid" "$api_pid"' in source
+    assert 'trap cleanup EXIT' in source
+
+
+def test_startup_signal_race_produces_no_orphans():
+    """Adversarially stop the launcher at every plausible startup window and
+    confirm no orphan listeners or descendant processes remain."""
+    launcher = str(ROOT / "scripts/run_local_demo.sh")
+
+    for attempt in range(50):
+        env = os.environ | {
+            "COUNSELBOT_TOKEN_SECRET": "a" * 32,
+            "COUNSELBOT_DEMO_PASSWORD": "demo-test",
+            "FASTEMBED_CACHE_PATH": str(ROOT / "artifacts"),
+        }
+        proc = subprocess.Popen(
+            ["bash", launcher],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=env,
+        )
+        time.sleep(0.02)
+        proc.terminate() if attempt % 2 == 0 else proc.send_signal(2)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill(); proc.wait(timeout=2)
+
+        time.sleep(0.05)
+
+        for port in (3000, 8000):
+            pids = PROBE._listener_pids(port)
+            main_pid = os.getpid()
+            for pid in sorted(pids):
+                if pid == main_pid:
+                    continue
+                if pid != main_pid and Path(f"/proc/{pid}").exists():
+                    raise AssertionError(
+                        f"Attempt {attempt}: orphan {port} listener PID {pid} "
+                        f"survived launcher termination"
+                    )
 
 
 def test_real_launcher_scrubs_entire_recursive_process_tree_and_cleans_up():

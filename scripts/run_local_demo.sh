@@ -58,6 +58,39 @@ fastembed_cache="${FASTEMBED_CACHE_PATH:?FASTEMBED_CACHE_PATH is required}"
 hf_home="${HF_HOME:?HF_HOME is required}"
 npm_cache="${NPM_CONFIG_CACHE:?NPM_CONFIG_CACHE is required}"
 
+api_pid=""
+frontend_pid=""
+
+cleanup() {
+  trap - EXIT INT TERM
+  for pid in "$frontend_pid" "$api_pid"; do
+    [ -z "$pid" ] && continue
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  for _attempt in {1..50}; do
+    alive=false
+    for pid in "$frontend_pid" "$api_pid"; do
+      [ -z "$pid" ] && continue
+      if kill -0 "$pid" 2>/dev/null; then
+        alive=true
+        break
+      fi
+    done
+    $alive || break
+    sleep 0.1
+  done
+  for pid in "$frontend_pid" "$api_pid"; do
+    [ -z "$pid" ] && continue
+    kill -KILL -- "-$pid" 2>/dev/null || true
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+  wait "$frontend_pid" "$api_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 setsid env -i \
   PATH="$runtime_path" \
   HOME="$runtime_home" \
@@ -84,24 +117,6 @@ setsid env -i \
   npm --prefix "$ROOT/frontend" start &
 frontend_pid=$!
 
-cleanup() {
-  trap - EXIT INT TERM
-  kill -TERM -- "-$frontend_pid" "-$api_pid" 2>/dev/null || true
-  kill -TERM "$frontend_pid" "$api_pid" 2>/dev/null || true
-  for _attempt in {1..50}; do
-    if ! kill -0 "$frontend_pid" "$api_pid" 2>/dev/null; then
-      break
-    fi
-    sleep 0.1
-  done
-  kill -KILL -- "-$frontend_pid" "-$api_pid" 2>/dev/null || true
-  kill -KILL "$frontend_pid" "$api_pid" 2>/dev/null || true
-  wait "$frontend_pid" "$api_pid" 2>/dev/null || true
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
 printf 'CounselBot local extractive demo: http://127.0.0.1:3000\n'
 printf 'API (loopback only): http://127.0.0.1:8000\n'
-wait -n "$api_pid" "$frontend_pid"
+wait -n "$api_pid" "$frontend_pid" 2>/dev/null || true
