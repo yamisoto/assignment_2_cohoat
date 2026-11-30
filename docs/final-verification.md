@@ -1,12 +1,12 @@
 # Final verification record
 
-Verification scope: Phase 8 candidate based on accepted Phase 7 commit `bfee2821`, using only local synthetic data and cached local models. This record reports executed gates; it is not independent acceptance.
+Verification scope: final Phase 8 runtime-blocker correction based on commit `9092bf7`, using only local synthetic data and cached local models. This record reports executed gates; it is not independent acceptance.
 
 ## Source-tree gates
 
 | Gate | Result |
 |---|---|
-| Backend full suite | `255 passed` |
+| Backend full suite | split run: `63 passed` + `197 passed` = `260 passed` |
 | Python dependency consistency | `pip check`: `No broken requirements found.` |
 | Python byte compilation | `python -m compileall -q src tests scripts`: pass |
 | Frontend suite | 4 files, `24 passed` |
@@ -18,23 +18,22 @@ Verification scope: Phase 8 candidate based on accepted Phase 7 commit `bfee2821
 | SQLite SHA256 | `9c320e65cbbaa7f1b48911c8479d4f9cb9788fd3a94798a83f7093779f3a1593` |
 | Whitespace/diff gate | `git diff --check`: pass |
 
-Combined automated behavior count is 279 tests (255 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
+Combined automated behavior count is 284 tests (260 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
 
 ## Live loopback demo
 
 The source-tree production API and frontend were started and observed as listeners only at IPv4 `0100007F` (`127.0.0.1`) on ports 8000 and 3000; no IPv6/public listener existed.
 
-Executed browser flow at 1440×900:
+Executed browser flow at 1440×900 and 390×844:
 
-1. Loaded the eight profile cards with no console errors.
+1. Loaded the eight profile cards.
 2. Logged in as `adv.rao`; `/me` rendered Corporate Counsel, collections `contracts/general/ip`, matter `MTR-017`.
-3. Keyboard Tab focused the visible skip link.
-4. Asked the Falcon privacy document question; received a `Local extractive demo:` excerpt, exact `[E1]`, and the structured `Project_Falcon_Due_Diligence_Memo.pdf` source.
-5. Asked `How many contracts are there?`; received structured analysis `Count: 62.` with zero document-source cards.
-6. Resized to 390×844; document width equaled viewport width (390), with no horizontal overflow.
-7. Logged out to the profile screen. Console/unhandled-error capture remained empty.
+3. Asked the Falcon privacy document question; received a `Local extractive demo:` excerpt, exact `[E1]`, and the structured `Project_Falcon_Due_Diligence_Memo.pdf` source.
+4. Asked `How many contracts are there?`; received structured analysis `Count: 62.` with zero document-source cards.
+5. Resized to 390×844; document and client widths were exactly 390, with no horizontal overflow and 1948 pixels of vertically reachable content.
+6. Logged out to the eight-card profile screen.
 
-Direct API probes also verified ready health, role restriction for corporate-counsel litigation analytics, and the neutral response for fabricated `MTR-999`. A live `/proc/<pid>/environ` names-only probe inspected the actual API listener and Next server descendant: the API had `COUNSELBOT_TOKEN_SECRET` but no `COUNSELBOT_DEMO_PASSWORD`; Next had the password but no token secret; neither inherited provider/session secrets. `/proc/<pid>/cmdline` and logs contained neither secret. Both process groups were terminated, reaped, and `/proc/net/tcp*` showed no listeners on ports 3000/8000 afterward.
+Direct API probes also verified ready health, role restriction for corporate-counsel litigation analytics, and the neutral response for fabricated `MTR-999`. The real launcher-tree probe supplied ambient `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`, `SESSION_SECRET`, and `DATABASE_URL` sentinels, then sampled every recursive descendant after authenticated readiness. Five launcher/API/npm/Next processes were observed: no process retained an ambient sentinel or both app secrets; the launcher exported neither app secret; API-branch processes had only `COUNSELBOT_TOKEN_SECRET`; BFF-branch processes had only `COUNSELBOT_DEMO_PASSWORD`; secret values appeared in neither argv nor logs. The private handoff was absent before readiness. Both process groups were terminated/reaped and ports 3000/8000 were empty before and after. A separate desktop/mobile browser flow completed document and SQL chats plus logout, and final listener inspection returned `{3000: [], 8000: []}`.
 
 ## Deterministic package and clean extraction
 
@@ -42,7 +41,7 @@ The builder was run twice over the same committed tree and produced byte-identic
 
 From that clean extraction, without copying `.venv` or `node_modules` into the ZIP:
 
-- Backend: `PYTHONPATH=<extracted>/src` with the existing isolated interpreter, `255 passed`; compileall passed.
+- Backend: `PYTHONPATH=<extracted>/src` with the existing isolated interpreter, `260 passed`; compileall passed.
 - Frontend: fresh `npm ci` installed 438 packages; `24 passed`; lint passed; production build passed; audit found 0 vulnerabilities.
 - Extracted production BFF/API: login → `/me` → document chat with `[E1]` and source → SQL chat `Count: 62.` → logout all returned HTTP 200.
 - Session cookie attributes observed: `Path=/`, `Max-Age=300`, `Secure`, `HttpOnly`, `SameSite=strict`.

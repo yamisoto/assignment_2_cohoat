@@ -15,12 +15,12 @@ export COUNSELBOT_TOKEN_SECRET='replace-with-a-local-random-secret-at-least-32-b
 ./scripts/run_local_demo.sh
 ```
 
-Open `http://127.0.0.1:3000`. Both processes bind exact loopback. Stop with Ctrl-C; the script terminates both process groups and verifies naturally through released listeners. It builds separate scrubbed environments: the API receives the token secret but not the demo password; Next/BFF receives the demo password but not the token secret or ambient provider/session credentials. Direct Python composition also forces `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and FastEmbed local-only loading before model construction. Missing cache fails clearly without a download attempt.
+Open `http://127.0.0.1:3000`. Both processes bind exact loopback. Stop with Ctrl-C; the script terminates and reaps both process groups. Before launch, the script uses a private, unlinked descriptor handoff and exec-replaces itself under `env -i`, so the persistent launcher carries no ambient credentials or exported app secret. The API branch receives the token secret but not the demo password; Next/BFF receives the demo password but not the token secret or ambient provider/session credentials. Direct Python composition also forces `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and FastEmbed local-only loading before model construction. Missing cache fails clearly without a download attempt.
 
-To audit the running listener descendants on Linux without printing secret values:
+To launch the real script with ambient sentinels, recursively audit its complete Linux process tree without printing secret values, and verify cleanup/port release:
 
 ```bash
-.venv/bin/python scripts/probe_local_demo_env.py
+.venv/bin/python scripts/probe_local_demo_env.py --launch
 ```
 
 All cards use the local synthetic password `demo@123` through the server-side BFF; the password and backend bearer token are never exposed to browser JavaScript.

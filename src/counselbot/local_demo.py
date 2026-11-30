@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from .answers import AnswerService, GeneratedAnswer, GenerationRequest
-from .api import AppSettings, UserStore, create_app
+from .api import AppSettings, UserStore, _resource_close_failures, create_app
 from .retrieval import ModelCacheUnavailable, open_retriever
 from .sql_rag import SQLFormatRequest, SQLGenerationRequest, SQLServiceFactory
 
@@ -174,9 +174,14 @@ def create_local_demo_app(project_root: Path | None = None):
             sql_service_factory=sql_factory,
             owned_resources=(retriever,),
         )
-    except Exception:
-        if retriever is not None:
-            retriever.close()
+    except BaseException as app_error:
+        resources = (retriever,) if retriever is not None else ()
+        close_failures = _resource_close_failures(resources)
+        if close_failures:
+            raise BaseExceptionGroup(
+                "local composition and owned-resource cleanup failures",
+                [app_error, *close_failures],
+            ) from None
         raise
     app.state.local_demo_mode = "local-extractive"
     app.state.local_demo_retriever = retriever

@@ -75,6 +75,29 @@ def valid_payload(**overrides):
     return payload
 
 
+def test_hybrid_retriever_failed_close_can_be_retried():
+    class FailOnceClient:
+        def __init__(self):
+            self.calls = 0
+
+        def close(self):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("temporary close failure")
+
+    client = FailOnceClient()
+    retriever = HybridRetriever(client, "legal", DenseStub(), SparseStub())
+
+    with pytest.raises(RuntimeError, match="temporary close failure"):
+        retriever.close()
+    assert retriever.closed is False
+
+    retriever.close()
+    retriever.close()
+    assert retriever.closed is True
+    assert client.calls == 2
+
+
 def test_hybrid_query_is_one_qdrant_call_with_identical_branch_filters():
     client = CapturingClient()
     retriever = HybridRetriever(client, "legal", DenseStub(), SparseStub())

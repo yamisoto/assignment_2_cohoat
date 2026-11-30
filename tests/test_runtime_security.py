@@ -14,18 +14,27 @@ PROBE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROBE)
 
 
-def test_launcher_is_valid_bash_and_does_not_globally_export_secrets():
+def test_launcher_reexecs_scrubbed_and_spawns_services_without_shell_wrappers():
     subprocess.run(["bash", "-n", str(ROOT / "scripts/run_local_demo.sh")], check=True)
     source = (ROOT / "scripts/run_local_demo.sh").read_text(encoding="utf-8")
-    assert "export COUNSELBOT_TOKEN_SECRET" in source
-    assert "export COUNSELBOT_DEMO_PASSWORD" in source
-    assert "export COUNSELBOT_TOKEN_SECRET=\"$token_secret\"" in source
-    assert "export COUNSELBOT_DEMO_PASSWORD=\"$demo_password\"" in source
-    assert source.index("export COUNSELBOT_TOKEN_SECRET") > source.index("spawn_api() (")
-    assert source.index("export COUNSELBOT_DEMO_PASSWORD") > source.index("spawn_frontend() (")
-    assert "clear_exported_environment" in source
-    assert "exec setsid" in source
+    assert "COUNSELBOT_LAUNCH_SCRUBBED" in source
+    assert "exec env -i" in source
+    assert "setsid env -i" in source
+    assert "spawn_api" not in source
+    assert "spawn_frontend" not in source
+    assert "clear_exported_environment" not in source
+    assert "printf '%s\\0%s\\0'" in source
+    assert "rm -f -- \"$secret_handoff\"" in source
+    assert "rmdir -- \"$secret_dir\"" in source
     assert "kill -TERM -- \"-$frontend_pid\" \"-$api_pid\"" in source
+
+
+def test_real_launcher_scrubs_entire_recursive_process_tree_and_cleans_up():
+    report = PROBE.launch_and_probe()
+    assert report["errors"] == []
+    assert report["observed_process_count"] >= 5
+    assert report["handoff_absent_after_readiness"] is True
+    assert report["ports_free_after_cleanup"] is True
 
 
 def test_proc_probe_reads_actual_listener_environment_names(tmp_path):

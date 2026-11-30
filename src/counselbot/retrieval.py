@@ -126,8 +126,8 @@ class HybridRetriever:
     def close(self) -> None:
         if self.closed:
             return
-        self.closed = True
         self.client.close()
+        self.closed = True
 
     def search(
         self,

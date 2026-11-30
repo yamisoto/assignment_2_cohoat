@@ -372,6 +372,26 @@ def _explicit_matter_targets(question: str) -> tuple[bool, frozenset[str] | None
     return explicit, frozenset(targets)
 
 
+def _resource_close_failures(resources: tuple[Any, ...]) -> list[BaseException]:
+    failures: list[BaseException] = []
+    closed: set[int] = set()
+    for resource in reversed(resources):
+        if id(resource) in closed:
+            continue
+        closed.add(id(resource))
+        try:
+            close = getattr(resource, "close", None)
+        except BaseException as exc:
+            failures.append(exc)
+            continue
+        if callable(close):
+            try:
+                close()
+            except BaseException as exc:
+                failures.append(exc)
+    return failures
+
+
 def create_app(*, settings: AppSettings | None = None, user_store: UserStore | None = None, answer_service: Any | None = None, sql_service_factory: Any | None = None, owned_resources: tuple[Any, ...] = ()) -> FastAPI:
     config = settings or AppSettings.from_env()
     store = user_store or UserStore({}, demo_credentials=False)
@@ -384,15 +404,20 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
             if store.demo_credentials and not config.local_demo:
                 raise RuntimeError("demo credentials require explicit LOCAL DEMO mode")
             yield
-        finally:
-            closed: set[int] = set()
-            for resource in reversed(owned_resources):
-                if id(resource) in closed:
-                    continue
-                closed.add(id(resource))
-                close = getattr(resource, "close", None)
-                if callable(close):
-                    close()
+        except BaseException as app_error:
+            close_failures = _resource_close_failures(owned_resources)
+            if close_failures:
+                raise BaseExceptionGroup(
+                    "application and owned-resource shutdown failures",
+                    [app_error, *close_failures],
+                ) from None
+            raise
+        else:
+            close_failures = _resource_close_failures(owned_resources)
+            if close_failures:
+                raise BaseExceptionGroup(
+                    "owned-resource shutdown failures", close_failures
+                )
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(_RequestSecurityMiddleware, max_body_bytes=config.max_body_bytes)

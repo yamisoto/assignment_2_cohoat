@@ -246,6 +246,62 @@ def test_owned_resources_close_once_after_real_lifespan_and_not_before():
     assert owned.calls == 1
 
 
+def test_owned_resource_shutdown_attempts_all_once_in_reverse_and_aggregates_failures():
+    calls = []
+
+    class Resource:
+        def __init__(self, name, failure=None):
+            self.name = name
+            self.failure = failure
+
+        def close(self):
+            calls.append(self.name)
+            if self.failure is not None:
+                raise self.failure
+
+    good_a = Resource("goodA")
+    failing_b = Resource("failingB", RuntimeError("B close failed"))
+    good_c = Resource("goodC")
+    failing_d = Resource("failingD", ValueError("D close failed"))
+    app = create_app(
+        settings=settings(), user_store=UserStore.from_seed(SEED),
+        answer_service=Documents(), sql_service_factory=SQL(),
+        owned_resources=(good_a, failing_b, good_c, failing_d, good_c),
+    )
+
+    with pytest.raises(ExceptionGroup) as caught:
+        with TestClient(app):
+            pass
+
+    assert calls == ["goodC", "failingD", "failingB", "goodA"]
+    assert [str(error) for error in caught.value.exceptions] == [
+        "D close failed", "B close failed"
+    ]
+
+
+def test_owned_resource_shutdown_preserves_application_and_cleanup_failures():
+    class FailingClose:
+        def close(self):
+            raise RuntimeError("close failed")
+
+    app = create_app(
+        settings=settings(), user_store=UserStore.from_seed(SEED),
+        answer_service=Documents(), sql_service_factory=SQL(),
+        owned_resources=(FailingClose(),),
+    )
+
+    async def exercise_lifespan():
+        async with app.router.lifespan_context(app):
+            raise LookupError("application failed")
+
+    with pytest.raises(BaseExceptionGroup) as caught:
+        asyncio.run(exercise_lifespan())
+
+    assert [str(error) for error in caught.value.exceptions] == [
+        "application failed", "close failed"
+    ]
+
+
 def test_loopback_launcher_rejects_non_loopback_hosts(monkeypatch):
     from counselbot.launcher import launch
     called = {}

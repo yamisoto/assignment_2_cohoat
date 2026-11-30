@@ -225,6 +225,34 @@ def test_composition_failure_closes_partially_allocated_retriever_once(monkeypat
     assert calls == ["close"]
 
 
+def test_composition_cleanup_failure_preserves_primary_error(monkeypatch):
+    monkeypatch.setenv("COUNSELBOT_MODE", "local-demo")
+    monkeypatch.setenv("COUNSELBOT_TOKEN_SECRET", SECRET)
+    close_calls = 0
+
+    class Retriever:
+        def is_ready(self):
+            return True
+
+        def close(self):
+            nonlocal close_calls
+            close_calls += 1
+            raise RuntimeError("close failed")
+
+    monkeypatch.setattr("counselbot.local_demo.open_retriever", lambda *a, **k: Retriever())
+    monkeypatch.setattr(
+        "counselbot.local_demo.UserStore.from_seed",
+        lambda *a, **k: (_ for _ in ()).throw(LookupError("seed failed")),
+    )
+    with pytest.raises(ExceptionGroup) as caught:
+        create_local_demo_app(ROOT)
+
+    assert close_calls == 1
+    assert [str(error) for error in caught.value.exceptions] == [
+        "seed failed", "close failed"
+    ]
+
+
 def test_direct_python_composition_is_network_denied_and_missing_cache_is_clear(monkeypatch, tmp_path):
     monkeypatch.setenv("COUNSELBOT_MODE", "local-demo")
     monkeypatch.setenv("COUNSELBOT_TOKEN_SECRET", SECRET)
