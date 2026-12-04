@@ -19,6 +19,8 @@ All dataset content is synthetic. No data is sent to external services. The secu
 
 ```bash
 .venv/bin/pip install -e '.[dev,ingestion,retrieval]'
+.venv/bin/python scripts/provision_models.py --allow-network --cache "$PWD/.model-cache"
+export FASTEMBED_CACHE_PATH="$PWD/.model-cache"
 .venv/bin/pytest tests -q
 .venv/bin/python -m pip check
 .venv/bin/python -m compileall -q src tests
@@ -53,13 +55,13 @@ export COUNSELBOT_TOKEN_SECRET='replace-with-at-least-32-random-local-bytes'
 ./scripts/run_local_demo.sh
 ```
 
-The script starts the API at `127.0.0.1:8000` and Next.js at `127.0.0.1:3000` in separate process groups and stops both on exit. Each child receives a scrubbed allowlisted environment: only the API receives `COUNSELBOT_TOKEN_SECRET`, and only Next/BFF receives `COUNSELBOT_DEMO_PASSWORD`. Direct Python composition independently forces Hugging Face/Transformers offline mode and FastEmbed `local_files_only`; it does not rely on this shell wrapper for network denial. See `docs/demo-guide.md`; do not enable demo mode outside this loopback-only demonstration.
+The script starts the API at `127.0.0.1:8000` and Next.js at `127.0.0.1:3000` in separate process groups and stops both on exit. Early shell traps cover both launcher passes, GNU `env` resets and blocks SIGINT/SIGTERM before Python initialization, and a purpose-built Python supervisor normalizes inherited dispositions, registers each new session atomically from `posix_spawnp`, and synchronously consumes termination signals. Spawned children receive default termination dispositions, so neither the shell fork-to-`$!` window nor an inherited-ignore window remains. Each child also receives a scrubbed allowlisted environment: only the API receives `COUNSELBOT_TOKEN_SECRET`, and only Next/BFF receives `COUNSELBOT_DEMO_PASSWORD`. Direct Python composition independently forces Hugging Face/Transformers offline mode and FastEmbed `local_files_only`; it does not rely on the supervisor for network denial. See `docs/demo-guide.md`; do not enable demo mode outside this loopback-only demonstration.
 
 ## Existing local retrieval guarantees
 
 The embedded Qdrant index uses immutable generation directories. A completed generation becomes visible only when a private temporary pointer is atomically replaced over `CURRENT`. Previous completed generations are retained so readers that resolved the old pointer before a rebuild can finish safely; only abandoned staging directories are cleaned automatically. The root and generation directories are mode `0700`; `CURRENT` and `.lock` are mode `0600`. Readers validate the pointer and reject symlinks, traversal, and wrong object types before opening Qdrant.
 
-The included Qdrant index and already-cached dense, sparse, and reranker inference models make runtime demo requests network-free. Missing or corrupt model cache entries fail startup before any download attempt. Fresh ingestion/indexing and deliberate model acquisition are separate setup operations and may require network access. Embedded Qdrant starts no server and binds no network interface.
+The included Qdrant index and a provisioned dense, sparse, and reranker inference-model cache make runtime demo requests network-free. Model files are intentionally not shipped in the source archive. `scripts/provision_models.py` is the explicit acquisition boundary: it refuses acquisition without `--allow-network`, requests only the three pinned FastEmbed identifiers, writes a cache manifest containing the FastEmbed version, source/model-file/license expectations, and SHA-256/size of every cache file, then proves all models load offline. `--verify-only` repeats that integrity and offline-load check without acquisition. Runtime remains fail-closed and never downloads; a fresh installation therefore needs one separately authorized provisioning run. Embedded Qdrant starts no server and binds no network interface.
 
 Phase 4 uses the pinned local FastEmbed cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2` (`fastembed==0.9.1`) to rerank ten authorized RRF candidates to three final chunks. The provider-neutral answer service sends only those final chunks as explicitly delimited, untrusted evidence and validates every returned citation against that exact set. Phase 8's explicitly composed provider returns a concise excerpt from the highest-ranked permitted evidence with exact `[E1]` and labels it `Local extractive demo`; it does not pretend to be an LLM.
 

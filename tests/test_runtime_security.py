@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import importlib.util
+import json
+import signal
 import subprocess
 import sys
 import time
@@ -14,20 +16,48 @@ PROBE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROBE)
 
 
-def test_launcher_reexecs_scrubbed_and_spawns_services_without_shell_wrappers():
+def test_launcher_blocks_termination_signals_before_python_initialization(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    launcher = tmp_path / "scripts/run_local_demo.sh"
+    launcher.write_bytes((ROOT / "scripts/run_local_demo.sh").read_bytes())
+    report = tmp_path / "signal-mask.json"
+    fake_python = tmp_path / ".venv/bin/python"
+    fake_python.write_text(
+        "#!/usr/bin/python3\n"
+        "import json, signal\n"
+        f"open({str(report)!r}, 'w').write(json.dumps(sorted(signal.pthread_sigmask(signal.SIG_BLOCK, []))))\n",
+        encoding="utf-8",
+    )
+    fake_python.chmod(0o700)
+
+    subprocess.run(
+        ["bash", str(launcher)],
+        check=True,
+        env=os.environ
+        | {
+            "COUNSELBOT_TOKEN_SECRET": "a" * 32,
+            "COUNSELBOT_DEMO_PASSWORD": "demo-test",
+        },
+    )
+
+    blocked = set(json.loads(report.read_text()))
+    assert {signal.SIGINT, signal.SIGTERM} <= blocked
+
+
+def test_launcher_reexecs_scrubbed_into_signal_safe_supervisor():
     subprocess.run(["bash", "-n", str(ROOT / "scripts/run_local_demo.sh")], check=True)
     source = (ROOT / "scripts/run_local_demo.sh").read_text(encoding="utf-8")
     assert "COUNSELBOT_LAUNCH_SCRUBBED" in source
     assert "exec env -i" in source
-    assert "setsid env -i" in source
-    assert "spawn_api" not in source
-    assert "spawn_frontend" not in source
-    assert "clear_exported_environment" not in source
     assert "printf '%s\\0%s\\0'" in source
     assert "rm -f -- " in source
     assert "rmdir -- " in source
-    assert '$frontend_pid" "$api_pid"' in source
-    assert 'trap cleanup EXIT' in source
+    assert "-m counselbot.demo_supervisor" in source
+    assert "setsid env -i" not in source
+    assert "frontend_pid" not in source
+    assert "api_pid" not in source
+    assert not any(line.rstrip().endswith("&") for line in source.splitlines())
 
 
 def test_startup_signal_race_produces_no_orphans():

@@ -1,12 +1,18 @@
 # Final verification record
 
-Verification scope: final Phase 8 runtime-blocker correction based on commit `9092bf7`, using only local synthetic data and cached local models. This record reports executed gates; it is not independent acceptance.
+## Current checkpoint correction (2026-12-04)
+
+This correction replaces the residual Bash fork-to-`$!` window with a signal-safe `posix_spawnp` supervisor, resets inherited ignored termination dispositions for the supervisor and children, and blocks SIGINT/SIGTERM before Python initialization. It also adds explicit integrity-recorded model provisioning whose temporary environment is restored after every operation. Deterministic inherited-`SIG_IGN` and pre-interpreter-mask regressions pass; three consecutive 50-attempt startup stress runs passed after the final correction.
+
+The authorized `.model-cache` verified offline and enabled every real-model/live-launcher case. The complete backend passed `271`; frontend passed `24`, lint, production build, and both audits with zero vulnerabilities. Compileall, pip check, shell syntax, model-cache verification, `git diff --check`, and the added-line security scan passed. No network acquisition, paid API, cloud LLM, publish, or push was performed. Model assets remain excluded from Git and the submission archive.
+
+Verification scope: final Phase 8 runtime-blocker correction based on commit `dc864f5`, using only local synthetic data and cached local models. This record reports executed gates; it is not independent acceptance.
 
 ## Source-tree gates
 
 | Gate | Result |
 |---|---|
-| Backend full suite | split run: `63 passed` + `197 passed` = `260 passed` |
+| Backend full suite | `271 passed` |
 | Python dependency consistency | `pip check`: `No broken requirements found.` |
 | Python byte compilation | `python -m compileall -q src tests scripts`: pass |
 | Frontend suite | 4 files, `24 passed` |
@@ -18,7 +24,7 @@ Verification scope: final Phase 8 runtime-blocker correction based on commit `90
 | SQLite SHA256 | `9c320e65cbbaa7f1b48911c8479d4f9cb9788fd3a94798a83f7093779f3a1593` |
 | Whitespace/diff gate | `git diff --check`: pass |
 
-Combined automated behavior count is 284 tests (260 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
+Combined automated behavior count is 295 tests (271 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
 
 ## Live loopback demo
 

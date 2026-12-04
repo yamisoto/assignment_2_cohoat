@@ -6,7 +6,8 @@
 - [x] Health is fail-closed through explicit document/SQL readiness probes, including exact SQLite schema and closed/unavailable retrieval state.
 - [x] Owned resources close once in reverse order; shutdown continues after failures, aggregates all errors without dropping a simultaneous application error, and leaves a failed retriever close retryable; partial composition uses the same cleanup path.
 - [x] Direct Python composition forces offline/local-only model loading; missing cache makes no network attempt.
-- [x] The persistent launcher is early-reexeced under `env -i`; private handoff state is removed before readiness; recursive `/proc` checks cover launcher/API/npm/Next descendants with ambient sentinels, per-branch app-secret isolation, argv/log secrecy, group cleanup, and port release.
+- [x] Explicit model bootstrap refuses implicit acquisition, pins the three identifiers/metadata, hashes all cache files, detects tampering, and verifies offline loading. The cache itself is not in the ZIP and still needs separately authorized acquisition on a fresh machine.
+- [x] The persistent launcher is early-reexeced under `env -i`; a blocked-signal Python supervisor atomically spawns/registers separate process groups; recursive `/proc` checks cover launcher/API/npm/Next descendants with ambient sentinels, per-branch app-secret isolation, argv/log secrecy, group cleanup, and port release.
 - [x] API and frontend bind exact `127.0.0.1`; no public bind, cloud provider, deployment, or push.
 - [x] Backend tests, compileall, pip check, Phase 4 evaluation, DB hash/integrity/counts completed.
 - [x] Frontend tests, lint, production build, and dependency audits completed.

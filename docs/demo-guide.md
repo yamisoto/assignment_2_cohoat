@@ -6,16 +6,19 @@ CounselBot is a non-production demonstration using synthetic data only. Phase 8 
 
 ## Prerequisites and launch
 
-Python dependencies and all three FastEmbed inference models (dense, sparse, reranker) must already be installed/cached, and the frontend must be built once. Acquiring models or rebuilding the index is a separate setup operation that may use the network; the runtime below is network-free with the included index and completed cache:
+Python dependencies and all three FastEmbed inference models (dense, sparse, reranker) must be installed/cached, and the frontend must be built once. Model files are not included in the submission ZIP. Acquisition is an explicit setup operation and is never attempted by the runtime. After separately authorizing network access, provision exactly the pinned models and record their cache-file hashes; later starts can verify without network:
 
 ```bash
 .venv/bin/pip install -e '.[dev,ingestion,retrieval]'
+.venv/bin/python scripts/provision_models.py --allow-network --cache "$PWD/.model-cache"
+.venv/bin/python scripts/provision_models.py --verify-only --cache "$PWD/.model-cache"
+export FASTEMBED_CACHE_PATH="$PWD/.model-cache"
 cd frontend && npm ci && npm run build && cd ..
 export COUNSELBOT_TOKEN_SECRET='replace-with-a-local-random-secret-at-least-32-bytes'
 ./scripts/run_local_demo.sh
 ```
 
-Open `http://127.0.0.1:3000`. Both processes bind exact loopback. Stop with Ctrl-C; the script terminates and reaps both process groups. Before launch, the script uses a private, unlinked descriptor handoff and exec-replaces itself under `env -i`, so the persistent launcher carries no ambient credentials or exported app secret. The API branch receives the token secret but not the demo password; Next/BFF receives the demo password but not the token secret or ambient provider/session credentials. Direct Python composition also forces `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and FastEmbed local-only loading before model construction. Missing cache fails clearly without a download attempt.
+Open `http://127.0.0.1:3000`. Both processes bind exact loopback. Stop with Ctrl-C; the script terminates and reaps both process groups. Before launch, the script uses a private, unlinked descriptor handoff and exec-replaces itself under `env -i`, so the persistent launcher carries no ambient credentials or exported app secret. Early traps cover shell startup, then GNU `env` resets and blocks SIGINT/SIGTERM before Python initialization. The supervisor normalizes inherited dispositions and uses `posix_spawnp(..., setsid=True, setsigdef={SIGINT,SIGTERM}, setsigmask=())`, registering returned process-group IDs before waiting synchronously for signals. The API branch receives the token secret but not the demo password; Next/BFF receives the demo password but not the token secret or ambient provider/session credentials. Direct Python composition also forces `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and FastEmbed local-only loading before model construction. Missing cache fails clearly without a download attempt.
 
 To launch the real script with ambient sentinels, recursively audit its complete Linux process tree without printing secret values, and verify cleanup/port release:
 
