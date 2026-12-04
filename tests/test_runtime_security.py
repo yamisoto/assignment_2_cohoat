@@ -9,11 +9,67 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("probe_local_demo_env", ROOT / "scripts/probe_local_demo_env.py")
 assert SPEC is not None and SPEC.loader is not None
 PROBE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROBE)
+
+
+@pytest.mark.parametrize("ignored_signal", [signal.SIGINT, signal.SIGTERM])
+def test_launcher_refuses_inherited_ignored_termination_signal_before_startup(tmp_path, ignored_signal):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    (tmp_path / "bin").mkdir()
+    launcher = tmp_path / "scripts/run_local_demo.sh"
+    launcher.write_bytes((ROOT / "scripts/run_local_demo.sh").read_bytes())
+    root_resolution_started = tmp_path / "root-resolution-started"
+    supervisor_started = tmp_path / "supervisor-started"
+    fake_dirname = tmp_path / "bin/dirname"
+    fake_dirname.write_text(
+        "#!/usr/bin/env bash\n"
+        f"touch {str(root_resolution_started)!r}\n"
+        "sleep 0.2\n"
+        "printf '%s\\n' \"${1%/*}\"\n",
+        encoding="utf-8",
+    )
+    fake_dirname.chmod(0o700)
+    fake_python = tmp_path / ".venv/bin/python"
+    fake_python.write_text(
+        "#!/usr/bin/env bash\n"
+        f"touch {str(supervisor_started)!r}\n"
+        "sleep 1\n",
+        encoding="utf-8",
+    )
+    fake_python.chmod(0o700)
+
+    def inherit_ignored_signal():
+        signal.signal(ignored_signal, signal.SIG_IGN)
+
+    proc = subprocess.Popen(
+        ["bash", str(launcher)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=os.environ
+        | {
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "COUNSELBOT_TOKEN_SECRET": "a" * 32,
+            "COUNSELBOT_DEMO_PASSWORD": "demo-test",
+        },
+        preexec_fn=inherit_ignored_signal,
+    )
+    proc.send_signal(ignored_signal)
+    stdout, stderr = proc.communicate(timeout=5)
+
+    assert proc.returncode != 0
+    assert stdout == b""
+    assert b"inherited ignored" in stderr
+    assert not root_resolution_started.exists()
+    assert not supervisor_started.exists()
+    assert PROBE._listener_pids(3000) == set()
+    assert PROBE._listener_pids(8000) == set()
 
 
 def test_launcher_blocks_termination_signals_before_python_initialization(tmp_path):

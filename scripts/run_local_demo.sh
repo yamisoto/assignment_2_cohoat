@@ -1,4 +1,23 @@
 #!/usr/bin/env bash
+
+signal_status_found=0
+inherited_ignored_signals=0
+while IFS=$'\t' read -r status_name status_value; do
+  if [[ "$status_name" == "SigIgn:" ]]; then
+    signal_status_found=1
+    inherited_ignored_signals=$((16#$status_value))
+    break
+  fi
+done <"/proc/$$/status"
+if (( ! signal_status_found )); then
+  printf 'Cannot verify inherited signal dispositions; refusing startup\n' >&2
+  exit 125
+fi
+if (( inherited_ignored_signals & ((1 << (2 - 1)) | (1 << (15 - 1))) )); then
+  printf 'SIGINT/SIGTERM has an inherited ignored disposition; refusing startup\n' >&2
+  exit 125
+fi
+
 set -euo pipefail
 trap 'exit 130' INT
 trap 'exit 143' TERM

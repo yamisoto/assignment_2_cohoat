@@ -61,6 +61,22 @@ def _load_model(spec: ModelSpec, *, local_files_only: bool) -> object:
     raise RuntimeError(f"unsupported model purpose: {spec.purpose}")
 
 
+def _validated_cache_root(cache: Path, *, create: bool) -> Path:
+    cache = Path(cache).absolute()
+    try:
+        info = cache.lstat()
+    except FileNotFoundError:
+        if not create:
+            return cache
+        cache.mkdir(parents=True, mode=0o700)
+        info = cache.lstat()
+    if stat.S_ISLNK(info.st_mode):
+        raise RuntimeError("model cache root must not be a symlink")
+    if not stat.S_ISDIR(info.st_mode):
+        raise RuntimeError("model cache root must be a directory")
+    return cache.resolve()
+
+
 def _regular_cache_files(cache: Path) -> list[Path]:
     files: list[Path] = []
     cache_root = cache.resolve()
@@ -110,8 +126,7 @@ def provision_model_cache(cache: Path, *, allow_network: bool) -> Path:
     """Acquire exactly the pinned models after explicit network authorization."""
     if not allow_network:
         raise PermissionError("model acquisition requires explicit --allow-network authorization")
-    cache = Path(cache).resolve()
-    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cache = _validated_cache_root(cache, create=True)
     cache.chmod(0o700)
     with _cache_environment(cache, offline=False):
         for spec in MODEL_SPECS:
@@ -144,7 +159,7 @@ def provision_model_cache(cache: Path, *, allow_network: bool) -> Path:
 
 def verify_model_cache(cache: Path) -> None:
     """Fail closed on identity/hash drift, then prove all models load offline."""
-    cache = Path(cache).resolve()
+    cache = _validated_cache_root(cache, create=False)
     manifest_path = cache / _MANIFEST_NAME
     try:
         manifest_info = manifest_path.lstat()

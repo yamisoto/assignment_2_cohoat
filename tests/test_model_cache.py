@@ -23,6 +23,41 @@ def test_provisioning_requires_explicit_network_authorization(tmp_path):
         provision_model_cache(tmp_path / "cache", allow_network=False)
 
 
+def test_verification_rejects_symlink_cache_root_before_model_loading(monkeypatch, tmp_path):
+    real_cache = tmp_path / "real-cache"
+    real_cache.mkdir()
+    cache = tmp_path / "cache"
+    cache.symlink_to(real_cache, target_is_directory=True)
+    loaded = False
+
+    def fake_load(*args, **kwargs):
+        nonlocal loaded
+        loaded = True
+
+    monkeypatch.setattr("counselbot.model_cache._load_model", fake_load)
+    with pytest.raises(RuntimeError, match="cache root must not be a symlink"):
+        verify_model_cache(cache)
+    assert loaded is False
+
+
+def test_provisioning_rejects_symlink_cache_root_before_acquisition(monkeypatch, tmp_path):
+    real_cache = tmp_path / "real-cache"
+    real_cache.mkdir()
+    cache = tmp_path / "cache"
+    cache.symlink_to(real_cache, target_is_directory=True)
+    loaded = False
+
+    def fake_load(*args, **kwargs):
+        nonlocal loaded
+        loaded = True
+
+    monkeypatch.setattr("counselbot.model_cache._load_model", fake_load)
+    with pytest.raises(RuntimeError, match="cache root must not be a symlink"):
+        provision_model_cache(cache, allow_network=True)
+    assert loaded is False
+    assert list(real_cache.iterdir()) == []
+
+
 def test_cache_operations_restore_callers_environment(monkeypatch, tmp_path):
     cache = tmp_path / "cache"
     original = {

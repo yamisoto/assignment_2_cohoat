@@ -2,17 +2,17 @@
 
 ## Current checkpoint correction (2026-12-04)
 
-This correction replaces the residual Bash fork-to-`$!` window with a signal-safe `posix_spawnp` supervisor, resets inherited ignored termination dispositions for the supervisor and children, and blocks SIGINT/SIGTERM before Python initialization. It also adds explicit integrity-recorded model provisioning whose temporary environment is restored after every operation. Deterministic inherited-`SIG_IGN` and pre-interpreter-mask regressions pass; three consecutive 50-attempt startup stress runs passed after the final correction.
+This correction closes the final POSIX lost-signal boundary by refusing startup when the first shell inherited SIGINT or SIGTERM as ignored; it does not claim to catch a signal already discarded under `SIG_IGN`. The check runs with shell builtins before root resolution, secret handling, or any child/exec transition. Safe default-disposition startup still blocks both signals before Python initialization and uses the signal-safe `posix_spawnp` supervisor. Model-cache verification and provisioning now reject a symlink root before trust, acquisition, or cache-content creation while preserving contained cache-internal links. Separate deterministic inherited-ignored SIGINT/SIGTERM regressions pass, and three consecutive 50-attempt startup stress runs passed after the correction.
 
-The authorized `.model-cache` verified offline and enabled every real-model/live-launcher case. The complete backend passed `271`; frontend passed `24`, lint, production build, and both audits with zero vulnerabilities. Compileall, pip check, shell syntax, model-cache verification, `git diff --check`, and the added-line security scan passed. No network acquisition, paid API, cloud LLM, publish, or push was performed. Model assets remain excluded from Git and the submission archive.
+The authorized non-symlink `.model-cache` verified offline and enabled every real-model/live-launcher case. The complete backend passed `275`; frontend passed `24`, lint, production build, and both offline audits with zero vulnerabilities. Compileall, pip check, shell syntax, model-cache verification, `git diff --check`, and the added-line security scan passed. No network acquisition/download, paid API, cloud LLM, publish, or push was performed. Model assets remain excluded from Git and the submission archive.
 
-Verification scope: final Phase 8 runtime-blocker correction based on commit `dc864f5`, using only local synthetic data and cached local models. This record reports executed gates; it is not independent acceptance.
+Verification scope: final Phase 8 runtime-blocker correction based on rejected checkpoint `e1d8c97`, using only local synthetic data and cached local models. This record reports executed gates; it is not independent acceptance.
 
 ## Source-tree gates
 
 | Gate | Result |
 |---|---|
-| Backend full suite | `271 passed` |
+| Backend full suite | `275 passed` |
 | Python dependency consistency | `pip check`: `No broken requirements found.` |
 | Python byte compilation | `python -m compileall -q src tests scripts`: pass |
 | Frontend suite | 4 files, `24 passed` |
@@ -24,7 +24,7 @@ Verification scope: final Phase 8 runtime-blocker correction based on commit `dc
 | SQLite SHA256 | `9c320e65cbbaa7f1b48911c8479d4f9cb9788fd3a94798a83f7093779f3a1593` |
 | Whitespace/diff gate | `git diff --check`: pass |
 
-Combined automated behavior count is 295 tests (271 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
+Combined automated behavior count is 299 tests (275 backend + 24 frontend). Parametrized cases exercise more attack inputs than the test-function count.
 
 ## Live loopback demo
 
@@ -43,7 +43,7 @@ Direct API probes also verified ready health, role restriction for corporate-cou
 
 ## Deterministic package and clean extraction
 
-The builder was run twice over the same committed tree and produced byte-identical archives. The final archive contains 110 payload files; the static verifier validated every size/SHA256 plus the SQLite database hash and extracted privately under `/opt/data/cache/scratch`.
+The builder was run twice over the same committed tree and produced byte-identical archives. The final archive contains 115 payload files; the static verifier validated every size/SHA256 plus the SQLite database hash and extracted privately under `/opt/data/cache/scratch`.
 
 From that clean extraction, without copying `.venv` or `node_modules` into the ZIP:
 
