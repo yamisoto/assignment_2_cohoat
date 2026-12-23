@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import axe from "axe-core";
 import Login from "@/components/Login";
 import Workbench from "@/components/Workbench";
+import { isChatAnswer } from "@/lib/contracts";
 import { DEMO_USERS } from "@/lib/demo-users";
 
 const me = { username: "adv.rao", display_name: "Corporate Counsel", role: "corporate_counsel", collections: ["general", "contracts"], matters: ["MTR-017"] };
@@ -47,7 +48,7 @@ describe("authenticated workbench", () => {
   it("sends question only and renders status, retrieval type, answer and source cards", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
       answer: "Use seven years. [E1]", retrieval_type: "hybrid_rag", role: "corporate_counsel", access_status: "ok",
-      sources: [{ source_document: "Retention Policy.pdf", section_title: "Retention schedule", collection: "general" }]
+      sources: [{ citation_id: "E1", source_document: "Retention Policy.pdf", section_title: "Retention schedule", collection: "general" }]
     }), { status: 200, headers: { "content-type": "application/json" } })));
     render(<Workbench me={me} onLogout={vi.fn()} />);
     const input = screen.getByLabelText("Ask a legal question");
@@ -57,9 +58,35 @@ describe("authenticated workbench", () => {
     expect(screen.getByText("Document retrieval")).toBeVisible();
     expect(screen.getByText("Answer available")).toBeVisible();
     const source = screen.getByRole("article", { name: /Retention Policy/ });
+    expect(within(source).getByText("E1")).toBeVisible();
     expect(within(source).getByText("Retention schedule")).toBeVisible();
     const body = JSON.parse((fetch as ReturnType<typeof vi.fn>).mock.calls[0][1].body);
     expect(body).toEqual({ question: "How long should records be kept?" });
+  });
+
+  it("maps only E2 to E2 card and preserves role and matter context", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      answer: "“Written notice is required.” [E2]", retrieval_type: "hybrid_rag", role: "corporate_counsel", access_status: "ok",
+      sources: [{ citation_id: "E2", source_document: "Notice.pdf", section_title: "Notice", collection: "contracts" }]
+    }), { status: 200 })));
+    render(<Workbench me={me} onLogout={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: /Summarize the contract/i }));
+    const source = await screen.findByRole("article", { name: /Notice.pdf/ });
+    expect(within(source).getByText("E2")).toBeVisible();
+    expect(within(source).queryByText("01")).not.toBeInTheDocument();
+    expect(screen.getByText("MTR-017")).toBeVisible();
+    expect(screen.getByText("corporate counsel")).toBeVisible();
+  });
+
+  it("rejects malformed or duplicate citation ids and extra source keys", () => {
+    const base = { answer: "“Notice.” [E1]", retrieval_type: "hybrid_rag", role: "corporate_counsel", access_status: "ok" };
+    const source = { citation_id: "E1", source_document: "Notice.pdf", section_title: "Notice", collection: "contracts" };
+    expect(isChatAnswer({ ...base, sources: [source] })).toBe(true);
+    expect(isChatAnswer({ ...base, sources: [{ ...source, citation_id: "E0" }] })).toBe(false);
+    expect(isChatAnswer({ ...base, sources: [{ ...source, citation_id: "E2" }, { ...source, citation_id: "E2" }] })).toBe(false);
+    expect(isChatAnswer({ ...base, sources: [{ ...source, extra: "untrusted" }] })).toBe(false);
+    expect(isChatAnswer({ ...base, sources: [{ source_document: "Notice.pdf", section_title: "Notice", collection: "contracts" }] })).toBe(false);
+    expect(isChatAnswer({ ...base, sources: [source], invented: true })).toBe(false);
   });
 
   it("renders untrusted answer text inert", async () => {

@@ -37,32 +37,38 @@ def _return_code(status: int) -> int:
 
 
 def _terminate_groups(pids: Sequence[int], grace_seconds: float) -> None:
-    remaining = set(pids)
+    remaining_groups = set(pids)
+    unreaped_leaders = set(pids)
     for pid in reversed(pids):
         try:
             os.killpg(pid, signal.SIGTERM)
         except ProcessLookupError:
-            pass
+            remaining_groups.discard(pid)
 
     deadline = time.monotonic() + grace_seconds
-    while remaining and time.monotonic() < deadline:
-        for pid in tuple(remaining):
+    while remaining_groups and time.monotonic() < deadline:
+        for pid in tuple(unreaped_leaders):
             try:
                 waited, _ = os.waitpid(pid, os.WNOHANG)
             except ChildProcessError:
-                remaining.discard(pid)
+                unreaped_leaders.discard(pid)
                 continue
             if waited:
-                remaining.discard(pid)
-        if remaining:
+                unreaped_leaders.discard(pid)
+        for pid in tuple(remaining_groups):
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                remaining_groups.discard(pid)
+        if remaining_groups:
             time.sleep(0.01)
 
-    for pid in reversed(tuple(remaining)):
+    for pid in reversed(tuple(remaining_groups)):
         try:
             os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    for pid in tuple(remaining):
+    for pid in tuple(unreaped_leaders):
         try:
             os.waitpid(pid, 0)
         except ChildProcessError:

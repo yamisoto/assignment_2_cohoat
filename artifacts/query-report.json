@@ -1,0 +1,166 @@
+[
+  {
+    "username": "adv.rao",
+    "query": "Project Falcon due diligence findings",
+    "hits": [
+      {
+        "source_document": "Project_Falcon_Due_Diligence_Memo.pdf",
+        "collection": "contracts",
+        "matter_id": "MTR-017",
+        "section_title": "Project Falcon: Legal Due Diligence Memo",
+        "score": 1.0
+      },
+      {
+        "source_document": "Project_Falcon_Due_Diligence_Memo.pdf",
+        "collection": "contracts",
+        "matter_id": "MTR-017",
+        "section_title": "2. Key Due Diligence Findings",
+        "score": 0.6666666666666666
+      },
+      {
+        "source_document": "Vendor_MSA_Template.pdf",
+        "collection": "contracts",
+        "matter_id": "NONE",
+        "section_title": "4. Service Levels",
+        "score": 0.25
+      },
+      {
+        "source_document": "Trademark_and_Brand_Protection_Guide.pdf",
+        "collection": "ip",
+        "matter_id": "NONE",
+        "section_title": "1. Veridian's Registered Marks",
+        "score": 0.25
+      },
+      {
+        "source_document": "Contract_Review_Playbook.pdf",
+        "collection": "contracts",
+        "matter_id": "NONE",
+        "section_title": "2. Risk Tiering",
+        "score": 0.2
+      }
+    ]
+  },
+  {
+    "username": "adv.nair",
+    "query": "Project Falcon due diligence findings",
+    "hits": [
+      {
+        "source_document": "Vendor_MSA_Template.pdf",
+        "collection": "contracts",
+        "matter_id": "NONE",
+        "section_title": "4. Service Levels",
+        "score": 0.5
+      },
+      {
+        "source_document": "Trademark_and_Brand_Protection_Guide.pdf",
+        "collection": "ip",
+        "matter_id": "NONE",
+        "section_title": "1. Veridian's Registered Marks",
+        "score": 0.5
+      },
+      {
+        "source_document": "Contract_Review_Playbook.pdf",
+        "collection": "contracts",
+        "matter_id": "NONE",
+        "section_title": "2. Risk Tiering",
+        "score": 0.3333333333333333
+      },
+      {
+        "source_document": "Trademark_and_Brand_Protection_Guide.pdf",
+        "collection": "ip",
+        "matter_id": "NONE",
+        "section_title": "3. Responding to Infringement",
+        "score": 0.25
+      },
+      {
+        "source_document": "Patent_and_Invention_Disclosure_Process.pdf",
+        "collection": "ip",
+        "matter_id": "NONE",
+        "section_title": "2. Evaluation Criteria",
+        "score": 0.2
+      }
+    ]
+  },
+  {
+    "username": "para.sneha",
+    "query": "settlement approval authority limits",
+    "hits": [
+      {
+        "source_document": "Contract_Review_Playbook.pdf",
+        "collection": "contracts",
+        "matter_id": "NONE",
+        "section_title": "3. Approval Authority Matrix",
+        "score": 1.0
+      },
+      {
+        "source_document": "Code_of_Business_Conduct.pdf",
+        "collection": "general",
+        "matter_id": "NONE",
+        "section_title": "3. Gifts and Hospitality",
+        "score": 0.6666666666666666
+      },
+      {
+        "source_document": "NDA_Clause_Library.md",
+        "collection": "contracts",
+        "matter_id": "NONE",
+        "section_title": "Fallback Positions",
+        "score": 0.375
+      },
+      {
+        "source_document": "Legal_Department_Handbook.pdf",
+        "collection": "general",
+        "matter_id": "NONE",
+        "section_title": "5. Working with Outside Counsel",
+        "score": 0.3666666666666667
+      },
+      {
+        "source_document": "Vendor_MSA_Template.pdf",
+        "collection": "contracts",
+        "matter_id": "NONE",
+        "section_title": "12. Limitation of Liability",
+        "score": 0.25
+      }
+    ]
+  },
+  {
+    "username": "gc.sharma",
+    "query": "patent IN 512345 NovaGen strategy",
+    "hits": [
+      {
+        "source_document": "NovaGen_Patent_Dispute_Strategy_Note.pdf",
+        "collection": "ip",
+        "matter_id": "MTR-044",
+        "section_title": "1. Dispute Overview",
+        "score": 0.8333333333333333
+      },
+      {
+        "source_document": "NovaGen_Patent_Dispute_Strategy_Note.pdf",
+        "collection": "ip",
+        "matter_id": "MTR-044",
+        "section_title": "NovaGen Patent Dispute: Claim Analysis and Strategy Note",
+        "score": 0.75
+      },
+      {
+        "source_document": "NovaGen_Patent_Dispute_Strategy_Note.pdf",
+        "collection": "ip",
+        "matter_id": "MTR-044",
+        "section_title": "3. Risks",
+        "score": 0.5833333333333333
+      },
+      {
+        "source_document": "NovaGen_Patent_Dispute_Strategy_Note.pdf",
+        "collection": "ip",
+        "matter_id": "MTR-044",
+        "section_title": "2. Claim Chart (Claim 1 of IN 512345)",
+        "score": 0.34285714285714286
+      },
+      {
+        "source_document": "Patent_and_Invention_Disclosure_Process.pdf",
+        "collection": "ip",
+        "matter_id": "NONE",
+        "section_title": "4. Key Patents in the Portfolio",
+        "score": 0.29166666666666663
+      }
+    ]
+  }
+]

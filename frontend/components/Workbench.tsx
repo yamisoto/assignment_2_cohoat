@@ -58,7 +58,7 @@ export default function Workbench({ me, onLogout }: { me: Me; onLogout: () => vo
           <header><p>COUNSELBOT RESPONSE</p><div><span className="status-badge">{retrievalLabel[answer.retrieval_type]}</span><span className={`status-badge ${answer.access_status !== "ok" ? "warning" : "success"}`}>{accessLabel[answer.access_status]}</span></div></header>
           <p className="answer-text">{answer.answer}</p>
           <section className="sources" aria-labelledby="sources-title"><h3 id="sources-title">Sources <span>{answer.sources.length}</span></h3>
-            {answer.sources.length === 0 ? <p className="muted">No source documents accompany this response.</p> : <div>{answer.sources.map((source, index) => <article className="source-card" aria-label={`${source.source_document} source`} key={`${source.source_document}-${source.section_title}-${index}`}><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{source.source_document}</strong><p>{source.section_title}</p><small>{source.collection}</small></div></article>)}</div>}
+            {answer.sources.length === 0 ? <p className="muted">No source documents accompany this response.</p> : <div>{answer.sources.map((source) => <article className="source-card" aria-label={`${source.citation_id} ${source.source_document} source`} key={source.citation_id}><span>{source.citation_id}</span><div><strong>{source.source_document}</strong><p>{source.section_title}</p><small>{source.collection}</small></div></article>)}</div>}
           </section>
         </article>}
       </section>

@@ -1,0 +1,482 @@
+{
+  "evaluation_scope": "fixed synthetic assignment queries; evaluation-only",
+  "expected_in_reranked_top_3_count": 5,
+  "index_point_count": 141,
+  "model": "Xenova/ms-marco-MiniLM-L-6-v2",
+  "model_snapshot": "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
+  "model_version": "fastembed==0.9.1",
+  "order_changed_count": 3,
+  "queries": [
+    {
+      "case_id": "falcon-due-diligence",
+      "expected": {
+        "section_title": "2. Key Due Diligence Findings",
+        "source_document": "Project_Falcon_Due_Diligence_Memo.pdf"
+      },
+      "expected_in_reranked_top_3": true,
+      "expected_rank_reranked": 2,
+      "expected_rank_rrf": 2,
+      "order_changed": true,
+      "question": "What key due diligence risks were found for Project Falcon?",
+      "reranked_order": [
+        {
+          "chunk_id": "VLH-MTR-017:0001",
+          "collection": "contracts",
+          "section_title": "Project Falcon: Legal Due Diligence Memo",
+          "source_document": "Project_Falcon_Due_Diligence_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-017:0003",
+          "collection": "contracts",
+          "section_title": "2. Key Due Diligence Findings",
+          "source_document": "Project_Falcon_Due_Diligence_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-IP-002:0005",
+          "collection": "ip",
+          "section_title": "4. Key Patents in the Portfolio",
+          "source_document": "Patent_and_Invention_Disclosure_Process.pdf"
+        }
+      ],
+      "rrf_order": [
+        {
+          "chunk_id": "VLH-MTR-017:0001",
+          "collection": "contracts",
+          "section_title": "Project Falcon: Legal Due Diligence Memo",
+          "source_document": "Project_Falcon_Due_Diligence_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-017:0003",
+          "collection": "contracts",
+          "section_title": "2. Key Due Diligence Findings",
+          "source_document": "Project_Falcon_Due_Diligence_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-017:0004",
+          "collection": "contracts",
+          "section_title": "3. Proposed SPA Protections",
+          "source_document": "Project_Falcon_Due_Diligence_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-001:0003",
+          "collection": "contracts",
+          "section_title": "2. Risk Tiering",
+          "source_document": "Contract_Review_Playbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-IP-002:0005",
+          "collection": "ip",
+          "section_title": "4. Key Patents in the Portfolio",
+          "source_document": "Patent_and_Invention_Disclosure_Process.pdf"
+        },
+        {
+          "chunk_id": "VLH-IP-001:0002",
+          "collection": "ip",
+          "section_title": "1. Veridian's Registered Marks",
+          "source_document": "Trademark_and_Brand_Protection_Guide.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-017:0002",
+          "collection": "contracts",
+          "section_title": "1. Transaction Overview",
+          "source_document": "Project_Falcon_Due_Diligence_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0005",
+          "collection": "contracts",
+          "section_title": "4. Service Levels",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-002:0003",
+          "collection": "general",
+          "section_title": "2. Conflicts of Interest",
+          "source_document": "Code_of_Business_Conduct.pdf"
+        },
+        {
+          "chunk_id": "VLH-IP-001:0005",
+          "collection": "ip",
+          "section_title": "3. Responding to Infringement",
+          "source_document": "Trademark_and_Brand_Protection_Guide.pdf"
+        }
+      ]
+    },
+    {
+      "case_id": "meridian-settlement-authority",
+      "expected": {
+        "section_title": "4. Settlement Strategy",
+        "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+      },
+      "expected_in_reranked_top_3": true,
+      "expected_rank_reranked": 1,
+      "expected_rank_rrf": 2,
+      "order_changed": true,
+      "question": "What is the approved walk-away settlement authority in the Meridian arbitration?",
+      "reranked_order": [
+        {
+          "chunk_id": "VLH-MTR-031:0006",
+          "collection": "litigation",
+          "section_title": "4. Settlement Strategy",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-031:0001",
+          "collection": "litigation",
+          "section_title": "Meridian Arbitration: Case Strategy and Settlement Memo",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-031:0003",
+          "collection": "litigation",
+          "section_title": "2.1 Strengths",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        }
+      ],
+      "rrf_order": [
+        {
+          "chunk_id": "VLH-MTR-031:0001",
+          "collection": "litigation",
+          "section_title": "Meridian Arbitration: Case Strategy and Settlement Memo",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-031:0006",
+          "collection": "litigation",
+          "section_title": "4. Settlement Strategy",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-LIT-003:0001",
+          "collection": "litigation",
+          "section_title": "Litigation Settlement Authority Matrix",
+          "source_document": "Settlement_Authority_Matrix.pdf"
+        },
+        {
+          "chunk_id": "VLH-LIT-003:0003",
+          "collection": "litigation",
+          "section_title": "2. Special Rules",
+          "source_document": "Settlement_Authority_Matrix.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-031:0002",
+          "collection": "litigation",
+          "section_title": "1. Case Summary",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-LIT-002:0005",
+          "collection": "litigation",
+          "section_title": "4. Choosing the Forum",
+          "source_document": "Court_Filing_and_Limitation_Guide.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-031:0003",
+          "collection": "litigation",
+          "section_title": "2.1 Strengths",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-LIT-003:0002",
+          "collection": "litigation",
+          "section_title": "1. Approval Levels",
+          "source_document": "Settlement_Authority_Matrix.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-031:0004",
+          "collection": "litigation",
+          "section_title": "2.2 Weaknesses",
+          "source_document": "Meridian_Arbitration_Strategy_Memo.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-002:0004",
+          "collection": "general",
+          "section_title": "3. Gifts and Hospitality",
+          "source_document": "Code_of_Business_Conduct.pdf"
+        }
+      ]
+    },
+    {
+      "case_id": "harbor-substantiated-findings",
+      "expected": {
+        "section_title": "2. Findings to Date",
+        "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+      },
+      "expected_in_reranked_top_3": true,
+      "expected_rank_reranked": 3,
+      "expected_rank_rrf": 3,
+      "order_changed": false,
+      "question": "Which findings have been substantiated in the Project Harbor investigation?",
+      "reranked_order": [
+        {
+          "chunk_id": "VLH-MTR-023:0001",
+          "collection": "compliance",
+          "section_title": "Project Harbor: Internal Investigation Interim Report",
+          "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-023:0002",
+          "collection": "compliance",
+          "section_title": "1. Background",
+          "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-023:0003",
+          "collection": "compliance",
+          "section_title": "2. Findings to Date",
+          "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+        }
+      ],
+      "rrf_order": [
+        {
+          "chunk_id": "VLH-MTR-023:0001",
+          "collection": "compliance",
+          "section_title": "Project Harbor: Internal Investigation Interim Report",
+          "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-023:0002",
+          "collection": "compliance",
+          "section_title": "1. Background",
+          "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-023:0003",
+          "collection": "compliance",
+          "section_title": "2. Findings to Date",
+          "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+        },
+        {
+          "chunk_id": "VLH-MTR-023:0005",
+          "collection": "compliance",
+          "section_title": "4. Recommendations",
+          "source_document": "Project_Harbor_Investigation_Interim_Report.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-002:0005",
+          "collection": "general",
+          "section_title": "4. Speaking Up",
+          "source_document": "Code_of_Business_Conduct.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-001:0009",
+          "collection": "general",
+          "section_title": "4.1 Matter Teams and Ethical Walls",
+          "source_document": "Legal_Department_Handbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-COM-002:0004",
+          "collection": "compliance",
+          "section_title": "3. Personal Data Breach Response",
+          "source_document": "Data_Protection_DPDP_Compliance_Guide.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-004:0008",
+          "collection": "general",
+          "section_title": "What is a legal hold?",
+          "source_document": "General_Legal_FAQs.md"
+        },
+        {
+          "chunk_id": "VLH-GEN-001:0006",
+          "collection": "general",
+          "section_title": "2.1 Service Levels",
+          "source_document": "Legal_Department_Handbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-004:0007",
+          "collection": "general",
+          "section_title": "Why can I not see some legal matter files?",
+          "source_document": "General_Legal_FAQs.md"
+        }
+      ]
+    },
+    {
+      "case_id": "contract-retention",
+      "expected": {
+        "section_title": "2. Retention Schedule",
+        "source_document": "Document_Retention_Policy.pdf"
+      },
+      "expected_in_reranked_top_3": true,
+      "expected_rank_reranked": 1,
+      "expected_rank_rrf": 1,
+      "order_changed": true,
+      "question": "How long must executed contracts be retained after expiry or termination?",
+      "reranked_order": [
+        {
+          "chunk_id": "VLH-GEN-003:0003",
+          "collection": "general",
+          "section_title": "2. Retention Schedule",
+          "source_document": "Document_Retention_Policy.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0008",
+          "collection": "contracts",
+          "section_title": "7. Confidentiality",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0007",
+          "collection": "contracts",
+          "section_title": "6. Termination",
+          "source_document": "Vendor_MSA_Template.pdf"
+        }
+      ],
+      "rrf_order": [
+        {
+          "chunk_id": "VLH-GEN-003:0003",
+          "collection": "general",
+          "section_title": "2. Retention Schedule",
+          "source_document": "Document_Retention_Policy.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0007",
+          "collection": "contracts",
+          "section_title": "6. Termination",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-003:0002",
+          "collection": "general",
+          "section_title": "1. Purpose and Scope",
+          "source_document": "Document_Retention_Policy.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-003:0005",
+          "collection": "general",
+          "section_title": "3. Legal Holds Override",
+          "source_document": "Document_Retention_Policy.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-004:0003",
+          "collection": "general",
+          "section_title": "How fast will Legal respond?",
+          "source_document": "General_Legal_FAQs.md"
+        },
+        {
+          "chunk_id": "VLH-GEN-004:0009",
+          "collection": "general",
+          "section_title": "How long are emails kept?",
+          "source_document": "General_Legal_FAQs.md"
+        },
+        {
+          "chunk_id": "VLH-CON-001:0009",
+          "collection": "contracts",
+          "section_title": "5. Prohibited Clauses",
+          "source_document": "Contract_Review_Playbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-004:0004",
+          "collection": "general",
+          "section_title": "Can I sign a contract myself?",
+          "source_document": "General_Legal_FAQs.md"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0008",
+          "collection": "contracts",
+          "section_title": "7. Confidentiality",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-003:0008",
+          "collection": "contracts",
+          "section_title": "Fallback Positions",
+          "source_document": "NDA_Clause_Library.md"
+        }
+      ]
+    },
+    {
+      "case_id": "vendor-msa-termination",
+      "expected": {
+        "section_title": "6. Termination",
+        "source_document": "Vendor_MSA_Template.pdf"
+      },
+      "expected_in_reranked_top_3": true,
+      "expected_rank_reranked": 2,
+      "expected_rank_rrf": 2,
+      "order_changed": false,
+      "question": "What termination rights and cure period apply under the vendor MSA?",
+      "reranked_order": [
+        {
+          "chunk_id": "VLH-CON-001:0009",
+          "collection": "contracts",
+          "section_title": "5. Prohibited Clauses",
+          "source_document": "Contract_Review_Playbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0007",
+          "collection": "contracts",
+          "section_title": "6. Termination",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0011",
+          "collection": "contracts",
+          "section_title": "10. Warranties",
+          "source_document": "Vendor_MSA_Template.pdf"
+        }
+      ],
+      "rrf_order": [
+        {
+          "chunk_id": "VLH-CON-001:0009",
+          "collection": "contracts",
+          "section_title": "5. Prohibited Clauses",
+          "source_document": "Contract_Review_Playbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0007",
+          "collection": "contracts",
+          "section_title": "6. Termination",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0011",
+          "collection": "contracts",
+          "section_title": "10. Warranties",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0001",
+          "collection": "contracts",
+          "section_title": "Vendor Master Services Agreement: Standard Template",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-001:0005",
+          "collection": "general",
+          "section_title": "2.1 Service Levels",
+          "source_document": "Legal_Department_Handbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-002:0009",
+          "collection": "contracts",
+          "section_title": "8. Data Protection",
+          "source_document": "Vendor_MSA_Template.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-001:0006",
+          "collection": "contracts",
+          "section_title": "4.2 Indemnities",
+          "source_document": "Contract_Review_Playbook.pdf"
+        },
+        {
+          "chunk_id": "VLH-GEN-004:0005",
+          "collection": "general",
+          "section_title": "Do I need an NDA before sharing information with a vendor?",
+          "source_document": "General_Legal_FAQs.md"
+        },
+        {
+          "chunk_id": "VLH-GEN-002:0005",
+          "collection": "general",
+          "section_title": "4. Speaking Up",
+          "source_document": "Code_of_Business_Conduct.pdf"
+        },
+        {
+          "chunk_id": "VLH-CON-003:0008",
+          "collection": "contracts",
+          "section_title": "Fallback Positions",
+          "source_document": "NDA_Clause_Library.md"
+        }
+      ]
+    }
+  ],
+  "query_count": 5
+}

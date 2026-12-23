@@ -295,10 +295,17 @@ class SQLServiceFactory:
         except Exception:
             return False
         source.close()
-        return all(
-            callable(getattr(component, method, None))
-            for component, method in ((self.generator, "generate_sql"), (self.formatter, "format_answer"))
-        )
+        for component, method in ((self.generator, "generate_sql"), (self.formatter, "format_answer")):
+            if not callable(getattr(component, method, None)):
+                return False
+            probe = getattr(component, "is_ready", None)
+            if callable(probe):
+                try:
+                    if probe() is not True:
+                        return False
+                except Exception:
+                    return False
+        return True
 
 
 class SecureSQLRAGService:

@@ -28,6 +28,7 @@ from .security import AccessContext, ROLE_COLLECTIONS, Role
 class AppSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     local_demo: bool = False
+    cloud_mode: bool = False
     token_secret: str | None = None
     issuer: str = "counselbot-local"
     audience: str = "counselbot-api"
@@ -41,16 +42,20 @@ class AppSettings(BaseModel):
 
     @model_validator(mode="after")
     def validate_secret(self):
-        if self.local_demo and (self.token_secret is None or len(self.token_secret.encode()) < 32):
-            raise ValueError("LOCAL DEMO requires a token secret of at least 32 bytes")
+        if self.local_demo and self.cloud_mode:
+            raise ValueError("exactly one CounselBot mode may be enabled")
+        if (self.local_demo or self.cloud_mode) and (self.token_secret is None or len(self.token_secret.encode()) < 32):
+            raise ValueError("explicit mode requires a token secret of at least 32 bytes")
         if self.max_active_tokens_per_user > self.max_active_tokens:
             raise ValueError("per-user active token maximum cannot exceed global maximum")
         return self
 
     @classmethod
     def from_env(cls) -> "AppSettings":
+        mode = os.getenv("COUNSELBOT_MODE")
         return cls(
-            local_demo=os.getenv("COUNSELBOT_MODE") == "local-demo",
+            local_demo=mode == "local-demo",
+            cloud_mode=mode == "cloudflare-workers-ai",
             token_secret=os.getenv("COUNSELBOT_TOKEN_SECRET"),
         )
 
@@ -224,6 +229,8 @@ class ChatRequest(BaseModel):
 
 
 class APISource(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    citation_id: str = Field(pattern=r"^E[1-9][0-9]*$")
     source_document: str
     section_title: str
     collection: str
@@ -401,8 +408,8 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
-            if store.demo_credentials and not config.local_demo:
-                raise RuntimeError("demo credentials require explicit LOCAL DEMO mode")
+            if store.demo_credentials and not (config.local_demo or config.cloud_mode):
+                raise RuntimeError("demo credentials require explicit LOCAL DEMO or cloud mode")
             yield
         except BaseException as app_error:
             close_failures = _resource_close_failures(owned_resources)
@@ -440,7 +447,7 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
 
     @app.post("/login")
     def login(body: LoginRequest):
-        if not config.local_demo or config.token_secret is None:
+        if not (config.local_demo or config.cloud_mode) or config.token_secret is None:
             raise HTTPException(status_code=503, detail="Service not ready")
         record = store.authenticate(body.username, body.password, config)
         if record is None:

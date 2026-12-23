@@ -1,0 +1,16 @@
+{
+  "document_count": 19,
+  "chunk_count": 141,
+  "chunk_types": {
+    "text": 96,
+    "table": 33,
+    "code": 12
+  },
+  "collections": {
+    "general": 35,
+    "contracts": 43,
+    "litigation": 22,
+    "compliance": 23,
+    "ip": 18
+  }
+}

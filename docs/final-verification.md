@@ -1,5 +1,26 @@
 # Final verification record
 
+## Cloud checkpoint (separate from historical Phase 8 gates)
+
+The earlier direct four-request Llama adapter acceptance passed under the **old document-output schema**; it is not the current-schema UI proof. Historical guarded attempts included a generic Falcon document failure at counter 2, a rejected HTTP 200 Falcon privacy answer wrongly attributed to `Project_Falcon_Due_Diligence_Memo.pdf` although its `[E3]` cited generic `Vendor_MSA_Template.pdf` §8, and a generic scoped SQL UI failure at POST 3. The separately approved one-POST direct SQL generation diagnostic checked HTTP envelope/schema/parser/execution only. These failures and diagnostic were not erased by the later run.
+
+The final owner-authorized guarded **current-schema cloud UI** run passed exactly four synthetic Llama POSTs: one readiness, one document generation, one SQL generation, and one SQL explanation. Rao’s Project Falcon customer-waiver answer named Tessera Motors and Orbis Auto with `[E1]` from `Project_Falcon_Due_Diligence_Memo.pdf` §2 (Key Due Diligence Findings). The scoped Rao SQL answer reported **62 contracts** with `sources=[]` (no document source cards). The four zero-generation role/matter walls and authority boundary were observed; signed-out `/api/session/me` returned HTTP 401. Eight actual screenshots are listed below. This is a technical live UI success for synthetic data, **not** deployment, publication, independent final-tree review, human owner attestation, a clean final commit, or an exact committed-tree archive build/verification. The owner will self-upload to `https://github.com/yamisoto/assignment_2_cohoat` only after those gates; no upload is claimed. Historical failures remain documented separately. Strict £0/free-plan/no-payment-method and synthetic-only restrictions in `docs/cloudflare-workers-ai.md` remain applicable.
+
+Offline retrieval measurement for five synthetic queries and three modes (15 results) is recorded in `artifacts/final-qa/three-mode-retrieval.json` and `artifacts/final-qa/three-mode-retrieval.md`: expected document+section top-three hits were dense-only 4/5, hybrid RRF 5/5, hybrid+rerank 5/5. This measures retrieval only. Proposed `docs/evidence/architecture/counselbot-cloud-proposed.html` and `.svg` depict the local-loopback/direct-cloud-model composition, not deployment. Final screenshots:
+
+- `docs/evidence/screenshots/01-rao-meridian-neutral.png`
+- `docs/evidence/screenshots/02-rao-fabricated-neutral.png`
+- `docs/evidence/screenshots/03-rao-litigation-role-wall.png`
+- `docs/evidence/screenshots/04-iyer-analytics-role-wall.png`
+- `docs/evidence/screenshots/05-rao-falcon-waiver-citation.png`
+- `docs/evidence/screenshots/06-rao-scoped-contract-count.png`
+- `docs/evidence/screenshots/07-rao-authority-boundary.png`
+- `docs/evidence/screenshots/08-signed-out-session-boundary.png`
+
+The earlier misattributed privacy screenshot and generic-failure capture were moved/kept in private scratch; they are not final success evidence and must not be packaged. Case 05 now cites the Falcon memo §2, not the generic vendor MSA. Case 06 contains scoped 62 with no document source cards; case 08 captures signed-out HTTP 401.
+
+The previously accepted `dist/CounselBot-Phase8-Submission.zip` and sidecar contain the **local-extractive Phase 8 build only**. Historical local tests, clean extraction, and clean-tree statements below refer to that earlier checkpoint, not this cloud-inclusive source tree. Technical guarded UI acceptance passed, while independent final-tree review, human owner attestation, clean commit, exact new archive build/manifest verification against that commit, and owner self-upload remain open. No deployment, publication or final archive is claimed.
+
 ## Current checkpoint correction (2026-12-04)
 
 This correction closes the final POSIX lost-signal boundary by refusing startup when the first shell inherited SIGINT or SIGTERM as ignored; it does not claim to catch a signal already discarded under `SIG_IGN`. The check runs with shell builtins before root resolution, secret handling, or any child/exec transition. Safe default-disposition startup still blocks both signals before Python initialization and uses the signal-safe `posix_spawnp` supervisor. Model-cache verification and provisioning now reject a symlink root before trust, acquisition, or cache-content creation while preserving contained cache-internal links. Separate deterministic inherited-ignored SIGINT/SIGTERM regressions pass, and three consecutive 50-attempt startup stress runs passed after the correction.

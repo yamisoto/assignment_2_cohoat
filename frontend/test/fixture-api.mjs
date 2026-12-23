@@ -39,7 +39,7 @@ const server = http.createServer(async (request, response) => {
       if (Object.keys(body).join(",") !== "question" || body.question !== "What is the retention period?") return send(response, 422, { detail: "Invalid request" });
       return send(response, 200, {
         answer: "Contract records are retained for seven years. [E1]",
-        sources: [{ source_document: "Records Retention Policy.pdf", section_title: "Contract records", collection: "general" }],
+        sources: [{ citation_id: "E1", source_document: "Records Retention Policy.pdf", section_title: "Contract records", collection: "general" }],
         retrieval_type: "hybrid_rag", role: "corporate_counsel", access_status: "ok"
       });
     }
