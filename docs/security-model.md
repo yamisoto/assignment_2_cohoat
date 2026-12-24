@@ -41,3 +41,9 @@ The final guarded cloud UI also captured four zero-generation role/matter walls,
 - Loopback services can be reached by other local processes and potentially by browser-based localhost attacks; BFF Host/Origin checks and authentication reduce but do not eliminate same-host risk.
 - Synthetic content, evaluation cases, and small sample sizes do not establish legal accuracy, fairness, production security, or performance.
 - Dependency audit findings, if any, must be interpreted against actual reachable code; this project does not claim zero future vulnerabilities.
+
+## Document refusals (added 2026-12-24)
+
+`AnswerService` returns the neutral result, without calling the provider, when the best permitted chunk scores below `MIN_RELEVANCE_SCORE`. The API then checks the question's own wording against fixed topic words (`counselbot.refusals`). If a named topic belongs to a collection that the role can never open, the response is `role_restricted` and names the role and its allowed collections. Otherwise it stays neutral.
+
+Both decisions use only the question, the role and chunks the user may already read. They never read the manifest, the matter list or a hidden chunk, so a walled matter and an invented one give the same response. `tests/test_refusals.py` covers this, and `scripts/check_relevance_floor.py` measures the limit against the real index. Screenshots 03 and 04 predate this change and show the earlier, shorter analytics refusal.

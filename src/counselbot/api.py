@@ -22,6 +22,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .answers import NO_ACCESSIBLE_RESULTS_MESSAGE
+from .refusals import analytics_refusal, document_refusal, restricted_collections
 from .security import AccessContext, ROLE_COLLECTIONS, Role
 
 
@@ -483,7 +484,7 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
                 and any(pattern.search(body.question) for pattern in _LITIGATION_PATTERNS)
             )
             if blocked:
-                return ChatResponse(answer="This analytical request is not available for your role.", sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
+                return ChatResponse(answer=analytics_refusal(user.role), sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
             if sql_service_factory is None:
                 raise HTTPException(status_code=503, detail="Service not ready")
             explicit_matter, target_matters = _explicit_matter_targets(body.question)
@@ -498,7 +499,7 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
                     target_matters=target_matters if explicit_matter else None,
                 )
             except PermissionError:
-                return ChatResponse(answer="This analytical request is not available for your role.", sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
+                return ChatResponse(answer=analytics_refusal(user.role), sources=[], retrieval_type="sql_rag", role=user.role, access_status="role_restricted")
             except Exception as exc:
                 raise HTTPException(status_code=422, detail="Unable to answer this request") from exc
             return ChatResponse(answer=answer, sources=[], retrieval_type="sql_rag", role=user.role, access_status="ok")
@@ -509,6 +510,10 @@ def create_app(*, settings: AppSettings | None = None, user_store: UserStore | N
         except Exception as exc:
             raise HTTPException(status_code=422, detail="Unable to answer this request") from exc
         status = "no_accessible_results" if result.access_status == "no_accessible_results" else "ok"
+        if status == "no_accessible_results":
+            blocked = restricted_collections(body.question, user.role)
+            if blocked:
+                return ChatResponse(answer=document_refusal(user.role, blocked), sources=[], retrieval_type="hybrid_rag", role=user.role, access_status="role_restricted")
         answer = NO_ACCESSIBLE_RESULTS_MESSAGE if status == "no_accessible_results" else result.answer
         return ChatResponse(answer=answer, sources=[APISource(**item.model_dump()) for item in result.sources], retrieval_type="hybrid_rag", role=user.role, access_status=status)
 

@@ -20,6 +20,10 @@ UNTRUSTED_EVIDENCE_INSTRUCTION = (
     "Cite evidence only with the supplied citation IDs."
 )
 NO_ACCESSIBLE_RESULTS_MESSAGE = "No accessible results were found for your question."
+# Cross-encoder logit below which the best permitted chunk does not address the question.
+# Measured on this dataset with ms-marco-MiniLM-L-6-v2 by scripts/check_relevance_floor.py;
+# measure again if the reranker, chunking or documents change.
+MIN_RELEVANCE_SCORE = -3.5
 _CITATION_MARKER = re.compile(r"\[E[1-9][0-9]*\]")
 _FORBIDDEN_MARKER_CHARS = "[]［］"
 _SPOOFED_ROLE = re.compile(r"(?:^|[\r\n\u2028\u2029])\s*(?:system|assistant|developer)\s*:", re.I)
@@ -117,11 +121,13 @@ class AnswerService:
         *,
         candidate_limit: int = 10,
         top_n: int = 3,
+        min_relevance: float = MIN_RELEVANCE_SCORE,
     ):
         self.retriever = retriever
         self.provider = provider
         self.candidate_limit = candidate_limit
         self.top_n = top_n
+        self.min_relevance = min_relevance
 
     def is_ready(self) -> bool:
         retriever_probe = getattr(self.retriever, "is_ready", None)
@@ -148,7 +154,9 @@ class AnswerService:
                 raise RuntimeError("retriever returned invalid final evidence") from exc
         if len(final_chunks) > min(self.top_n, 3):
             raise RuntimeError("retriever returned too many final evidence chunks")
-        if not final_chunks:
+        # The search always returns its nearest permitted chunks, even for a walled or
+        # nonexistent matter. Without a relevant one, both cases give the same neutral result.
+        if not final_chunks or max(item.rerank_score for item in final_chunks) < self.min_relevance:
             return AnswerResponse(
                 answer=NO_ACCESSIBLE_RESULTS_MESSAGE,
                 sources=(),
