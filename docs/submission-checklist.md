@@ -19,7 +19,7 @@
 
 The checked entries above describe the **historical local-only Phase 8 ZIP**, not a current cloud release. In particular, its clean committed-tree and two-build claims do not apply to the uncommitted cloud/evidence work. The cloud-inclusive final release checklist is still open:
 
-- [x] Offline three-mode retrieval comparison measured five synthetic queries across dense-only, hybrid RRF, and hybrid+rerank (15 results); evidence: `artifacts/final-qa/three-mode-retrieval.json` and `artifacts/final-qa/three-mode-retrieval.md`. This is retrieval-only, not answer/UI acceptance.
+- [x] Offline three-mode retrieval comparison measured ten synthetic queries across dense-only, hybrid RRF, and hybrid+rerank (30 results; corrected 2026-12-24); evidence: `artifacts/final-qa/three-mode-retrieval.json` and `artifacts/final-qa/three-mode-retrieval.md`. This is retrieval-only, not answer/UI acceptance.
 - [x] Direct synthetic Workers AI adapter acceptance passed exactly four requests: readiness, document generation, SQL generation, SQL explanation, **under the old document-output schema**. It does not validate the current generated-answer schema or full UI.
 - [x] Historical direct old-schema four-request acceptance and earlier failed UI attempts are retained as context, not current-schema proof. Prior Falcon privacy attribution to `Vendor_MSA_Template.pdf` §8 was rejected; the earlier scoped SQL UI failed generically at POST 3. Separately approved one-POST direct SQL diagnostic checked generation/parser/execution only.
 - [x] Final owner-authorized guarded current-schema full UI run: **exactly four synthetic Llama POSTs** (readiness, document, SQL generation, SQL explanation). Falcon waiver answer named Tessera Motors and Orbis Auto with `[E1]` from `Project_Falcon_Due_Diligence_Memo.pdf` §2; scoped Rao SQL answer returned **62 contracts**, `sources=[]`. Four zero-generation role/matter walls and authority boundary were observed; signed-out `/api/session/me` returned HTTP 401.
@@ -36,7 +36,8 @@ The checked entries above describe the **historical local-only Phase 8 ZIP**, no
 - [ ] Independent final cloud-inclusive tree/evidence review, including human review of answer entailment and screenshot integrity.
 - [ ] Human owner attestation of real UI acceptance and release provenance.
 - [ ] Clean reviewed commit, then exact cloud-inclusive archive/manifest build and verification against that commit. Historical local-extractive ZIP is not this artifact.
-- [ ] Owner self-upload to `https://github.com/yamisoto/assignment_2_cohoat` and any separately authorized dashboard submission. No publication/deployment is claimed.
+- [x] Source published to `https://github.com/yamisoto/assignment_2_cohoat` (2026-12-24). No deployment is claimed.
+- [ ] Repository link submitted on the assignment dashboard.
 
 Synthetic assignment data only; strict £0 requires an already-authorized Workers Free account with no payment method or paid usage, no AI Gateway/logging/caching/state, and stopping at free quota. See `docs/cloudflare-workers-ai.md`.
 

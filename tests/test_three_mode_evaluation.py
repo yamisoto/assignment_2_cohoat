@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from evaluate_three_modes import compare_cases, dense_search, render_markdown, verify_index_source  # noqa: E402
+from evaluate_three_modes import compare_cases, dense_search, hybrid_search, render_markdown, verify_index_source  # noqa: E402
 from counselbot.evaluation import EVALUATION_CASES
 from counselbot.retrieval import build_access_filter
 
@@ -64,15 +64,33 @@ def test_comparison_records_all_three_modes_ranks_and_top_three():
     class Retriever:
         def search(self, question, context, **kwargs):
             assert question == case.question and context == case.context
-            if "top_n" in kwargs:
-                assert kwargs == {"candidate_limit": 10, "top_n": 3}
-                return (expected, other)
-            assert kwargs == {"limit": 10, "prefetch_limit": 10}
-            return (other, expected)
+            assert kwargs == {"candidate_limit": 10, "top_n": 3}
+            return (expected, other)
 
-    rows = compare_cases(Retriever(), (case,), dense_search_fn=lambda *args, **kwargs: (other,))
+    rows = compare_cases(Retriever(), (case,), dense_search_fn=lambda *args, **kwargs: (other,),
+                         hybrid_search_fn=lambda *args, **kwargs: (other, expected))
     assert [mode["expected_rank"] for mode in rows[0]["modes"].values()] == [None, 2, 1]
     assert [mode["top_three_hit"] for mode in rows[0]["modes"].values()] == [False, True, True]
     assert rows[0]["modes"]["dense_only"]["citations"][0]["rank"] == 1
     assert len(rows[0]["modes"]) == 3
     assert "falcon-due-diligence" in render_markdown({"queries": rows, "metadata": {"source_sha256": "abc"}})
+
+
+def test_hybrid_mode_never_calls_the_reranker():
+    case = EVALUATION_CASES[0]
+    class Reranker:
+        def rerank(self, query, texts):
+            raise AssertionError("the hybrid-only mode must not rerank")
+    class Client:
+        def query_points(self, **kwargs):
+            assert [branch.filter for branch in kwargs["prefetch"]] == [build_access_filter(case.context)] * 2
+            return SimpleNamespace(points=[])
+    class Embedder:
+        def __init__(self, vector):
+            self.vector = vector
+        def query_embed(self, query):
+            yield self.vector
+    retriever = SimpleNamespace(client=Client(), collection_name="counselbot_legal", reranker=Reranker(),
+                                dense_model=Embedder([0.1]),
+                                sparse_model=Embedder(SimpleNamespace(indices=[1], values=[1.0])))
+    assert hybrid_search(retriever, case.question, case.context) == ()

@@ -10,12 +10,38 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from counselbot.evaluation import EVALUATION_CASES, _expected_rank, _ranked_summary, write_private_report
+from counselbot.evaluation import (
+    EVALUATION_CASES, EvaluationCase, _expected_rank, _ranked_summary, write_private_report,
+)
 from counselbot.retrieval import (
-    DENSE_MODEL, RERANK_MODEL, SPARSE_MODEL, _canonical_chunk_payload,
+    DENSE_MODEL, RERANK_MODEL, SPARSE_MODEL, HybridRetriever, _canonical_chunk_payload,
     build_access_filter, open_retriever, SearchResult,
 )
-from counselbot.security import is_authorized
+from counselbot.security import AccessContext, is_authorized
+
+
+def _case(case_id: str, question: str, role: str, matters: set[str], document: str, section: str) -> EvaluationCase:
+    return EvaluationCase(
+        case_id=case_id, question=question,
+        context=AccessContext(username=f"evaluation.{case_id}", role=role, matters=frozenset(matters)),
+        expected_source_document=document, expected_section_title=section,
+    )
+
+
+# Exact identifiers and one paraphrase, all taken from the wording of the assignment brief.
+IDENTIFIER_CASES = (
+    _case("clause-12-1", "What does Clause 12.1 say?", "corporate_counsel", {"MTR-017"},
+          "Vendor_MSA_Template.pdf", "12. Limitation of Liability"),
+    _case("trademark-tm-4851122", "trademark TM-4851122", "corporate_counsel", {"MTR-017"},
+          "Trademark_and_Brand_Protection_Guide.pdf", "1. Veridian's Registered Marks"),
+    _case("patent-in-512345", "patent IN 512345", "corporate_counsel", {"MTR-017"},
+          "Patent_and_Invention_Disclosure_Process.pdf", "4. Key Patents in the Portfolio"),
+    _case("section-12a-mediation", "Section 12A mediation", "litigation_counsel", {"MTR-031"},
+          "Court_Filing_and_Limitation_Guide.pdf", "2. Commercial Disputes"),
+    _case("vendor-data-leak-paraphrase", "how quickly must a vendor tell us about a data leak?",
+          "corporate_counsel", {"MTR-017"}, "Vendor_MSA_Template.pdf", "8. Data Protection"),
+)
+ALL_CASES = EVALUATION_CASES + IDENTIFIER_CASES
 
 
 def dense_search(retriever: Any, query: str, context: Any, *, limit: int = 10) -> tuple[SearchResult, ...]:
@@ -38,6 +64,17 @@ def dense_search(retriever: Any, query: str, context: Any, *, limit: int = 10) -
         }):
             results.append(SearchResult(id=point.id, score=point.score, payload=payload))
     return tuple(results)
+
+
+def hybrid_search(retriever: Any, query: str, context: Any, *, limit: int = 10) -> tuple[SearchResult, ...]:
+    """Fused dense + BM25 order with no reranking.
+
+    A retriever that owns a reranker always reranks, so this uses the same client and
+    embedding models without one.
+    """
+    fused = HybridRetriever(retriever.client, retriever.collection_name,
+                            retriever.dense_model, retriever.sparse_model)
+    return fused.search(query, context, limit=limit, prefetch_limit=10)
 
 
 def verify_index_source(client: Any, collection_name: str, source: Path) -> int:
@@ -66,12 +103,13 @@ def verify_index_source(client: Any, collection_name: str, source: Path) -> int:
     return len(actual)
 
 
-def compare_cases(retriever: Any, cases: Any = EVALUATION_CASES, *, dense_search_fn=dense_search) -> list[dict[str, Any]]:
+def compare_cases(retriever: Any, cases: Any = ALL_CASES, *,
+                  dense_search_fn=dense_search, hybrid_search_fn=hybrid_search) -> list[dict[str, Any]]:
     rows = []
     for case in cases:
         runs = {
             "dense_only": dense_search_fn(retriever, case.question, case.context, limit=10),
-            "hybrid_rrf": retriever.search(case.question, case.context, limit=10, prefetch_limit=10),
+            "hybrid_rrf": hybrid_search_fn(retriever, case.question, case.context, limit=10),
             "hybrid_rerank": retriever.search(case.question, case.context, candidate_limit=10, top_n=3),
         }
         modes = {}
@@ -111,7 +149,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                   "Expected rank matches both the specified document and section within the returned set; absent means not in the returned set, not absent from the whole index. Each mode receives the same fixed question and trusted role/matter context. Dense and both hybrid branches use the same production Qdrant authorization filter; dense and hybrid also recheck each returned payload. Reranking uses the production ten-candidate path and returns three.", ""])
     for key, value in metadata.items():
         lines.append(f"- {key}: `{json.dumps(value, sort_keys=True)}`")
-    lines.extend(["", "## Limits", "", "Only five fixed synthetic questions and one local indexed generation; top-three hit is a retrieval metric, not answer correctness or a claim about real legal material. Dense/RRF report up to ten results while rerank reports up to three; missing expected rank is censored at each mode's returned limit. Model and Qdrant version/platform differences may alter tie ordering or scores.", ""])
+    lines.extend(["", "## Limits", "", "Only ten fixed synthetic questions and one local indexed generation; top-three hit is a retrieval metric, not answer correctness or a claim about real legal material. Dense/RRF report up to ten results while rerank reports up to three; missing expected rank is censored at each mode's returned limit. Model and Qdrant version/platform differences may alter tie ordering or scores.", ""])
     return "\n".join(lines)
 
 
@@ -135,9 +173,9 @@ def main() -> int:
         rows = compare_cases(retriever)
         model_dir = getattr(getattr(retriever.reranker, "model", None), "_model_dir", None)
         metadata = {
-            "source_path": str(args.source.resolve()),
+            "source_path": args.source.as_posix(),
             "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
-            "index_path": str(args.index.resolve()),
+            "index_path": args.index.as_posix(),
             "index_generation": (args.index / "CURRENT").read_text(encoding="ascii"),
             "index_payloads_verified_equal_to_source": count,
             "index_point_count": retriever.client.count(retriever.collection_name, exact=True).count,
